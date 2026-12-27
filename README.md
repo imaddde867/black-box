@@ -1,4 +1,8 @@
-# Project Agora · Experiment 001
+# Project Agora
+
+**[Experiment 002 · Independent thought before collaboration](EXPERIMENT-002.md)** — four concurrent scientists, synchronized disclosure, discussion and private votes. Launch with `.\Agora2.ps1`. Stop the other engine before switching experiments.
+
+## Experiment 001
 
 Run these commands from the Black box folder in Windows PowerShell.
 
