@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $targets = @()
-foreach ($port in 8771,8772,8773,8774) {
+foreach ($port in 8771,8772,8773,8774,8775) {
     try { $state = Invoke-RestMethod "http://127.0.0.1:$port/state" -TimeoutSec 3 } catch { continue }
     if ($state.status -eq 'running') { throw "Wait for the active run on $port to finish." }
     $listener = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen

@@ -20,11 +20,19 @@ from lab import SEED, TIE
 from mathbox import CONTROL, SECRET
 from measure import history
 from protocol import PLAN, Settings, execute
+from telemetry import comparison, timeline
 
 lock = threading.RLock()
 skip = threading.Event()
 events = []
-state = {"status": "ready", "paused": False, "delay": 3, "live": {}, "gpu": {}, "elapsed": 0}
+state = {
+    "status": "ready",
+    "paused": False,
+    "delay": 3,
+    "live": {},
+    "gpu": {},
+    "elapsed": 0,
+}
 folder = None
 started = 0
 
@@ -34,14 +42,28 @@ def emit(kind, **data):
         stamp = time.monotonic() - started
         if kind == "begin":
             state["live"] = {
-                a: {"text": "", "tokens": 0, "speed": 0, "done": False} for a in data["active"]
+                a: {"text": "", "tokens": 0, "speed": 0, "done": False}
+                for a in data["active"]
             }
         elif kind == "release":
             state["live"] = {}
+        if kind == "result":
+            data["result"]["sample_peak"] = dict(peak)
+            data["result"]["paired"] = comparison(
+                events + [{"kind": "result", "gpu": state["gpu"], **data}], baseline
+            )
         event = dict(kind=kind, at=stamp, gpu=state["gpu"], **data)
         with (folder / "events.jsonl").open("a", encoding="utf8") as file:
             print(json.dumps(event), file=file)
         events.append(event)
+
+
+peak = {}
+
+
+def notify(who, feedback):
+    with lock:
+        state["live"][who]["feedback"] = feedback
 
 
 def stream(who, text, tokens, speed=0):
@@ -56,7 +78,12 @@ def stream(who, text, tokens, speed=0):
 def monitor():
     while True:
         try:
-            state["gpu"] = parallel.resources()
+            sample = parallel.resources()
+            with lock:
+                state["gpu"] = sample
+                if state["status"] == "running":
+                    for k, v in sample.items():
+                        peak[k] = max(peak.get(k, 0), v)
         except (OSError, ValueError, subprocess.SubprocessError):
             state["gpu"] = {}
         time.sleep(1)
@@ -82,7 +109,9 @@ def report(r):
     for row in r["comparison"]:
         lines.append(
             "|"
-            + "|".join(str(row[k]) for k in ("label", "original", "accuracy", "mae", "verdict"))
+            + "|".join(
+                str(row[k]) for k in ("label", "original", "accuracy", "mae", "verdict")
+            )
             + "|"
         )
     lines += ["", "## Individual votes", ""]
@@ -94,8 +123,15 @@ def report(r):
     lines += [
         f"- {k} = {v}"
         for k, v in r.items()
-        if k not in ("comparison", "individuals", "tests", "queries")
+        if k not in ("comparison", "individuals", "tests", "queries", "paired")
     ]
+    lines += ["", "## Paired readout", "", "|Measure|Saved|Current|", "|---|---|---|"]
+    lines += ["|" + "|".join(map(str, row)) + "|" for row in r["paired"]]
+    lines += [
+        "",
+        "Common cases exclude both runs. Matching observed data does not prove recovery. Responses describe subsequent submissions, without attributing cause.",
+        "",
+    ] + timeline(events)
     lines += ["", "## Notebook", ""]
     for e in events:
         for t in e.get("turns", []):
@@ -103,6 +139,10 @@ def report(r):
                 f"- #{t['id']} {t['who']} → {t['to']} · {t['status']} · `{t['formula']}` · "
                 + t["note"].replace("<", "&lt;").replace("\n", " ")
             )
+            for x in t["feedback"]:
+                lines.append(
+                    f"  - Prompt contained #{x['source']} · {x['formula']} predicts {x['predicted']} vs measurement {x['row']} → {x['response']}"
+                )
     (folder / "report.md").write_text("\n".join(lines), encoding="utf8")
 
 
@@ -130,7 +170,11 @@ def run():
             "os": platform.platform(),
             "cpu": platform.processor(),
             "hardware": subprocess.check_output(
-                ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv"],
+                [
+                    "nvidia-smi",
+                    "--query-gpu=name,driver_version,memory.total",
+                    "--format=csv",
+                ],
                 text=True,
                 timeout=5,
                 creationflags=subprocess.CREATE_NO_WINDOW,
@@ -141,7 +185,7 @@ def run():
         }
         (folder / "config.json").write_text(json.dumps(config, indent=2))
         started = time.monotonic()
-        result = execute(truth, cfg, old, emit, gate, stream, peer=peer)
+        result = execute(truth, cfg, old, emit, gate, stream, peer=peer, notify=notify)
         report(result)
         state.update(status="complete", elapsed=result["wall"])
     except Exception as exc:  # noqa: BLE001 - expose worker failures to the local observer
@@ -152,7 +196,9 @@ def run():
 def load(path):
     return [
         json.loads(line)
-        for line in (Path(path) / "events.jsonl").read_text(encoding="utf8").splitlines()
+        for line in (Path(path) / "events.jsonl")
+        .read_text(encoding="utf8")
+        .splitlines()
     ]
 
 
@@ -175,15 +221,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         url = urlsplit(self.path)
         if url.path == "/":
-            return self.send(Path("studio.html").read_bytes(), "text/html; charset=utf-8")
+            return self.send(
+                Path("studio.html").read_bytes(), "text/html; charset=utf-8"
+            )
         if url.path == "/report" and folder and (folder / "report.md").exists():
-            return self.send((folder / "report.md").read_bytes(), "text/plain; charset=utf-8")
+            return self.send(
+                (folder / "report.md").read_bytes(), "text/plain; charset=utf-8"
+            )
         if url.path == "/state":
             idx = parse_qs(url.query).get("from", ["0"])[0]
             with lock:
                 if state["status"] == "running" and started:
                     state["elapsed"] = time.monotonic() - started
-                return self.send(dict(state, events=events[int(idx) if idx.isdecimal() else 0 :]))
+                return self.send(
+                    dict(state, events=events[int(idx) if idx.isdecimal() else 0 :])
+                )
         self.send_error(404)
 
     def do_POST(self):
@@ -220,7 +272,17 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=int, choices=[1, 2], default=1)
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
-    port = 8774 if args.replay else 8773 if args.control else 8772 if args.arm == "C2" else 8771
+    port = (
+        8774
+        if args.replay
+        else 8773
+        if args.control
+        else 8772
+        if args.arm == "C2"
+        else 8775
+        if args.verify
+        else 8771
+    )
     origin = f"http://127.0.0.1:{port}"
     if args.replay:
         folder = (
@@ -239,13 +301,38 @@ if __name__ == "__main__":
             historical=events[0]["historical"],
         )
     else:
-        cfg = Settings(args.arm, args.verify, args.discourage_repeat, args.scale, args.degree)
+        cfg = Settings(
+            args.arm, args.verify, args.discourage_repeat, args.scale, args.degree
+        )
         truth = {"linear": CONTROL, "interaction": "x*z+y-1"}.get(args.control, SECRET)
-        old = history(truth) if not args.control else {"source": "", "points": [], "scores": []}
-        peer = load(args.compare)[-1]["result"] if args.compare else None
+        old = (
+            history(truth)
+            if not args.control
+            else {"source": "", "points": [], "scores": []}
+        )
+        baseline = load(args.compare) if args.compare else None
+        peer = baseline[-1]["result"] if baseline else None
         if peer and peer["truth"] != truth:
             raise ValueError("Different tasks")
-        parallel.boot()
+        size = parallel.boot()
+        if baseline and cfg.verify and cfg.arm == "D":
+            saved = json.loads((Path(args.compare) / "config.json").read_text())
+            expected = {
+                "settings": dict(asdict(cfg), verify=False),
+                "model": parallel.MODEL,
+                "options": parallel.OPTIONS,
+                "sampling": runtime.SAMPLING,
+                "plan": list(map(list, PLAN)),
+                "source": old["source"],
+                "truth": truth,
+                "seed": SEED,
+                "tie_seed": TIE,
+                "build": parallel.get("/props").get("build_info"),
+            }
+            differences = [k for k, v in expected.items() if saved.get(k) != v]
+            if differences or size != 6144:
+                raise ValueError(f"Unmatched baseline: {differences}, context {size}")
+            state["baseline"] = Path(args.compare).name
         state.update(
             settings=asdict(cfg),
             model=parallel.MODEL,

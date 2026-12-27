@@ -43,8 +43,21 @@ const table=(heads,rows)=>'<div class="scroll"><table><tr>'+heads.map(h=>'<th>'+
 const samples=rows=>'<div class="samples">'+rows.map(r=>'<span>('+r.slice(0,3).join(', ')+') → '+r[3]+'</span>').join('')+'</div>'
 let s={},log=[],pos=-1,playing=false,deadline=0,stamp='',held=false
 const post=path=>fetch('/'+path,{method:'POST'})
+function feedback(items,live){
+ if(!items?.length)return ''
+ let x=last(items.filter(i=>i.scope==='own'))||last(items)
+ return '<div style="background:#122e39;padding:.5em;color:#95e4ff;border-radius:6px"><b>'+(live?'In prompt':'Received')+' · '+items.length+' checks</b> · #'+x.source+' '+x.author+'<br>'+E(x.formula)+' at ('+x.row.slice(0,3)+') predicts '+x.predicted+' · measured '+x.row[3]+(live?'':'<br>Next submission · '+E(x.response))+'</div>'
+}
+function traces(releases){
+ return releases.map(e=>{
+ let cs=e.calls.filter(c=>c.last)
+ if(!cs.length)return ''
+ let start=Math.min(...cs.map(c=>c.offset)),span=Math.max(...cs.map(c=>c.offset+c.seconds))-start
+ return '<section><b>'+titles[e.wave]+' · '+span.toFixed(2)+' s</b>'+cs.map(c=>'<div style="display:grid;grid-template-columns:6em 1fr 10em;align-items:center;gap:1em"><span>'+c.who+(c.attempt?' ↻':'')+'</span><div style="height:9px;background:#283840"><div style="height:100%;background:'+color(c.who)+';margin-left:'+100*(c.offset+c.first-start)/span+'%;width:'+100*(c.last-c.first)/span+'%"></div></div><code>'+c.timings?.predicted_per_second?.toFixed(1)+' t/s · '+(c.last-c.first).toFixed(1)+'s</code></div>').join('')+'</section>'
+ }).join('')
+}
 function feed(t){
- return '<div class="feed" style="--c:'+color(t.who)+'"><div class="between"><b class="name">'+t.who+' → '+(t.stage==='proposal'?'All':E(t.to))+'</b><small>#'+t.id+' · '+(t.status==='invalid'?'Invalid':t.to==='All'?'Broadcast':t.to==='Self'?'Private':'Direct')+(t.repeat?' · repeats #'+t.repeat:'')+'</small></div><p>'+E(t.note)+'</p><code>'+E(t.formula)+'</code>'+(t.revision?' · revised':'')+(t.conflict?'<p class="warn">Contradiction · '+E(t.conflict.slice(0,3))+' → '+t.conflict[3]+'</p>':'')+samples(t.rows)+'</div>'
+ return '<div class="feed" style="--c:'+color(t.who)+'"><div class="between"><b class="name">'+t.who+' → '+(t.stage==='proposal'?'All':E(t.to))+'</b><small>#'+t.id+' · '+(t.status==='invalid'?'Invalid':t.to==='All'?'Broadcast':t.to==='Self'?'Private':'Direct')+(t.repeat?' · repeats #'+t.repeat:'')+'</small></div><p>'+E(t.note)+'</p><code>'+E(t.formula)+'</code>'+(t.revision?' · revised':'')+(t.conflict?'<p class="warn">Observer check · '+E(t.conflict.slice(0,3))+' → '+t.conflict[3]+'</p>':'')+samples(t.rows)+'</div>'
 }
 function card(a,turns,e,live,phaseNo,final){
  const own=turns.filter(t=>t.who===a),p=own.find(t=>t.stage==='proposal'),t=last(own),l=live[a]
@@ -57,10 +70,11 @@ function card(a,turns,e,live,phaseNo,final){
  text+='<p class="note">'+E(draft||shown?.note||(shown?.status==='invalid'?'No valid submission. See rejected attempts below.':active?'Reading the measurements…':'Waiting for the first observation round.'))+'</p>'
  if(phaseNo===1&&p&&p.status==='valid')text+='<div>Equivalent group '+(p.group||'—')+' · Self-confidence '+(p.confidence??'—')+'% · '+E(p.contradictions)+'</div>'
  if(final)text+='<p>Initial · '+E(p?.formula||p?.status)+'<br>'+E(t.evidence)+' · Reported change '+(t.changed??'—')+' · Symbolic change '+(final.individuals[a].changed??'—')+'</p>'
- if(shown?.conflict)text+='<div class="warn">Contradiction · ('+shown.conflict.slice(0,3)+') → '+shown.conflict[3]+'</div>'
+ if(shown?.conflict)text+='<div class="warn">Observer check · ('+shown.conflict.slice(0,3)+') → '+shown.conflict[3]+'</div>'
  else if(shown?.formula)text+='<small>Fits available observations at submission</small>'
  if(shown?.revision)text+='<small class="mint">Changed expression</small>'
  return '<article style="--c:'+color(a)+'"><div class="between"><h2>'+a+'</h2><span class="badge mono">'+status+'</span></div>'+
+ feedback(l?l.feedback:shown?.feedback,!!l)+
  (locked?'<div class="locked">▣ &nbsp; Ballot hidden until all finish</div>':text+samples(rows))+
  '<div class="between mono muted"><span>'+rows.length+'/6 tests · '+spent+'/'+max+' tokens'+(sum(own,'unknown')?' + unknown':'')+'</span><span>'+speed+'</span></div><div class="track"><i style="width:'+100*spent/max+'%"></i></div></article>'
 }
@@ -76,7 +90,7 @@ function render(){
  let p=phase(e),r=e?.result,live=pos<0?s.live:{},running=s.status==='running',review=pos>=0,g=review?e?.gpu:s.gpu
  let wall=review?e?.at:s.elapsed,inf=last(releases)?.inference||0
  if(e?.kind==='begin')inf+=Math.max(0,wall-e.at)
- $('label').textContent='◈ AGORA / 002 · '+s.settings.arm+(s.control?' · CONTROL':'')+(review?' · REVIEW':'')
+ $('label').textContent='◈ AGORA / 002 · '+s.settings.arm+(s.settings.verify?' · NUMERICAL VERIFICATION':'')+(s.control?' · CONTROL':'')+(review?' · REVIEW':'')
  $('start').hidden=running||playing;$('start').disabled=!['ready','complete','replay'].includes(s.status)
  $('start').textContent=s.status==='ready'?'START ▶':'REPLAY ↻'
  $('pause').hidden=$('next').hidden=!running&&!playing
@@ -84,16 +98,19 @@ function render(){
  $('phases').innerHTML=phases.map((x,i)=>'<div class="'+(p===i?'on':'')+'"><b>0'+(i+1)+'</b>'+x+'</div>').join('')
  $('metrics').innerHTML=Object.entries({'Tests':turns.flatMap(t=>t.rows).length+' / 24','Generated':(sum(turns,'tokens')+sum(Object.values(live),'tokens'))+' / '+8000*s.settings.scale,'Prompt':sum(turns,'inputs'),'Inference':sec(inf),'Presentation + overhead':sec(Math.max(0,wall-inf)),'GPU · VRAM':g?.vram?g.load+'% · '+(g.vram/1024).toFixed(1)+' GiB':'—','RAM':g?.ram?g.ram+' GiB':'—'}).map(([k,v])=>'<div><small>'+k+'</small><strong>'+v+'</strong></div>').join('')
  $('model').textContent=s.model+' · 4 slots × 6,144 · usage confirmed at barriers'
- $('path').textContent=s.path||'Local inference only'
+ $('path').textContent=s.path||s.baseline||'Local inference only'
  let key=[end,review,s.status,s.paused,held].join()
  if(stamp!==key){
   $('timeline').innerHTML='<div class="row">'+log.map((x,i)=>['release','result'].includes(x.kind)?'<button data-i="'+i+'" class="'+(i===end-1?'chosen':'')+'">'+(x.result?'Results':titles[x.wave]+(x.turns?.length===1?' · '+x.turns[0].who:''))+'</button>':'').join('')+'</div><button data-i="-1">'+(review?'Return to latest':s.paused?'Paused at barrier':e?.kind==='begin'?titles[e.wave]:s.status)+'</button>'
   $('history').innerHTML=!r&&s.historical.length?'<section><small>001 · historical · original scores</small><div class="row">'+s.historical.map(x=>'<b>'+x.mode+' &nbsp; '+pct(x.accuracy)+' · '+Object.values(x.ballots).filter(Boolean).length+' valid</b>').join(' &nbsp; / &nbsp; ')+'</div></section>':''
-  let html=!e?'<section class="hero"><h2>Four scientists. One hidden rule.</h2><p>Watch four private notebooks develop. All theories open together. Discussion follows, then four sealed votes. Press START when ready.</p></section>':''
+  let html=!e?'<section class="hero"><h2>'+(s.settings.verify?'Watch for numerical counterexamples.':'Four scientists. One hidden rule.')+'</h2><p>'+(s.settings.verify?'Blue cards show prompt feedback. Orange checks are for the observer. ':'')+'Watch four private notebooks develop. All theories open together. Discussion follows, then four sealed votes. Press START when ready.</p></section>':''
   if(p===1)html+='<section class="hero"><h2>Disclosure · four preliminary reports</h2><p>Confidence and reported contradictions come from the scientists. Numerical checks use their private evidence.</p></section>'
-  if(r)html+=summary(r)
+  if(r)html+=summary(r)+(r.paired?'<details><summary>Paired measurements · common cases and responses</summary>'+table(['Metric','Saved','Current'],r.paired)+'</details>':'')
   html+='<div id="cards" class="grid '+(p?'four':'')+' '+(p===2?'compact':'')+'"></div>'
   if(p===2)html+='<section><h2>Shared discussion · observer sees direct messages</h2>'+turns.filter(t=>t.stage==='discussion').reverse().map(feed).join('')+'</section>'
+  if(releases.length)html+='<details><summary>Execution timeline · first to last streamed content</summary>'+traces(releases)+'</details>'
+  let checks=turns.flatMap(t=>(t.feedback||[]).map(x=>['#'+t.id+' '+t.who,'#'+x.source+' '+x.author,x.formula,'('+x.row.slice(0,3)+') → '+x.row[3],x.predicted,x.response]))
+  if(checks.length)html+='<details><summary>Counterexamples in prompts · '+checks.length+' annotations · retries collapsed</summary>'+table(['Response','Source','Hypothesis','Measured','Predicted','Next submission'],checks.reverse())+'</details>'
   let rejected=releases.flatMap(x=>x.calls).filter(c=>c.error)
   if(rejected.length)html+='<details><summary>Rejected attempts · '+rejected.length+'</summary>'+rejected.map(c=>'<section><b>'+c.who+' · '+titles[c.wave]+' · attempt '+(c.attempt+1)+'</b> · '+E(c.error)+' · '+c.tokens+' tokens<p class="mono">'+E(c.raw)+'</p></section>').join('')+'</details>'
   if(e)html+='<section><h3>Initial measurements</h3>'+samples(visible[0].seeds)+names.map(a=>'<details><summary>'+a+' · notebook</summary>'+turns.filter(t=>t.who===a).map(feed).join('')+'</details>').join('')+'</section>'

@@ -53,7 +53,7 @@ def generate(prompt, limit, seed, callback=lambda s: None, schema=None, *, endpo
     start = time.monotonic()
     first = last = None
     answer = ""
-    usage = timings = None
+    usage = timings = finish = None
     with http.open(request, timeout=timeout) as stream:
         for line in stream:
             if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
@@ -62,6 +62,7 @@ def generate(prompt, limit, seed, callback=lambda s: None, schema=None, *, endpo
             usage = obj.get("usage") or usage
             timings = obj.get("timings") or timings
             for choice in obj.get("choices", []):
+                finish = choice.get('finish_reason') or finish
                 delta = choice['delta'].get('content')
                 if not delta:
                     continue
@@ -74,7 +75,7 @@ def generate(prompt, limit, seed, callback=lambda s: None, schema=None, *, endpo
                     callback(answer,timings or {})
     if not usage or not 0 < usage["completion_tokens"] <= limit:
         raise RuntimeError("Unverified token count. Stopping to protect budget.")
-    return dict(raw=answer, tokens=usage["completion_tokens"], inputs=usage["prompt_tokens"],
+    return dict(finish=finish, raw=answer, tokens=usage["completion_tokens"], inputs=usage["prompt_tokens"],
                 first=(first or start)-start, last=(last or start)-start,
                 seconds=time.monotonic()-start, timings=timings, seed=seed, limit=limit)
 

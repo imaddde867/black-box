@@ -11,6 +11,7 @@ import parallel
 from lab import NAMES, SEED, decode, schema
 from mathbox import INITIAL, key, predict
 from measure import summarize
+from telemetry import response
 
 
 @dataclass(frozen=True)
@@ -53,10 +54,12 @@ def ordered(ledger, cfg):
     if cfg.arm != "D":
         return ledger
     offset = (len(ledger) // 4) % 4
-    return sorted(ledger, key=lambda t: (t["wave"], (NAMES.index(t["who"]) - offset) % 4))
+    return sorted(
+        ledger, key=lambda t: (t["wave"], (NAMES.index(t["who"]) - offset) % 4)
+    )
 
 
-def prompt(who, stage, count, ledger, seeds, cfg):
+def prompt(who, stage, count, ledger, seeds, cfg, feedback=None):
     team = stage == "discussion" or (cfg.arm == "C2" and stage == "private")
     destinations = ["All"] + [a for a in NAMES if a != who] if team else ["Self"]
     form = schema(destinations, count)
@@ -78,12 +81,21 @@ def prompt(who, stage, count, ledger, seeds, cfg):
         if who not in t["audience"] or t["stage"] == "vote":
             continue
         recipient = "All" if t["stage"] == "proposal" else t["to"]
-        line = (
-            f"{t['who']} to {recipient}: {t['note'][:380]} | formula {t['formula'] or t['status']}"
-        )
+        line = f"{t['who']} to {recipient}: {t['note'][:380]} | formula {t['formula'] or t['status']}"
         if t["stage"] == "proposal":
             line += f" | self confidence {t.get('confidence')}, reported contradictions {t.get('contradictions', '')}"
         if cfg.verify and (bad := conflict(t["formula"], rows)):
+            if feedback is not None:
+                feedback.append(
+                    {
+                        "source": t["id"],
+                        "author": t["who"],
+                        "scope": "own" if t["who"] == who else "peer",
+                        "formula": t["formula"],
+                        "row": bad,
+                        "predicted": predict(t["formula"], bad[:3]),
+                    }
+                )
             line += f" | observed counterexample {bad}"
         notes.append(line)
     task = {
@@ -156,7 +168,9 @@ def parse(raw, form, degree):
     return dict(**a, status="abstain" if abstain else "valid")
 
 
-def execute(truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None):
+def execute(
+    truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None, notify=None
+):
     if cfg.scale < 1 or cfg.degree not in range(1, 5) or cfg.arm not in ("D", "C2"):
         raise ValueError("invalid protocol settings")
     start = time.monotonic()
@@ -166,14 +180,21 @@ def execute(truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None
     emit("start", settings=asdict(cfg), seeds=seeds, historical=old["scores"])
 
     def prepare(who, snapshot):
-        text, form = prompt(who, stage, count, snapshot, seeds, cfg)
+        feedback = []
+        text, form = prompt(who, stage, count, snapshot, seeds, cfg, feedback)
+        if notify:
+            notify(who, feedback)
         remaining = limit * cfg.scale
         attempts = []
         for attempt in range(2):
             if remaining < 96:
                 break
             seed = SEED + 100 * (wave + 1) + NAMES.index(who) * 2 + attempt
-            cap = min(remaining, 220 * cfg.scale) if stage == "vote" and attempt == 0 else remaining
+            cap = (
+                min(remaining, 220 * cfg.scale)
+                if stage == "vote" and attempt == 0
+                else remaining
+            )
             tick = time.monotonic()
             prior = sum(c["tokens"] for c in attempts)
 
@@ -200,7 +221,14 @@ def execute(truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None
                     "seed": seed,
                     "limit": cap,
                 }
-            result.update(who=who, stage=stage, wave=wave, attempt=attempt, offset=tick - start)
+            result.update(
+                feedback=feedback,
+                who=who,
+                stage=stage,
+                wave=wave,
+                attempt=attempt,
+                offset=tick - start,
+            )
             attempts.append(result)
             if result.get("unknown"):
                 break
@@ -212,7 +240,13 @@ def execute(truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None
             except ValueError as exc:
                 result["error"] = str(exc)
                 text += f"\nRetry: {exc}. Use short valid JSON and explicit *."
-        return {"to": "Self", "note": "", "formula": "", "tests": [], "status": "invalid"}, attempts
+        return {
+            "to": "Self",
+            "note": "",
+            "formula": "",
+            "tests": [],
+            "status": "invalid",
+        }, attempts
 
     def commit(who, action, attempts, snapshot):
         calls.extend(attempts)
@@ -223,7 +257,12 @@ def execute(truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None
         elif action["to"] != "Self":
             audience = [who, action["to"]]
         previous = next(
-            (t["formula"] for t in reversed(snapshot) if t["who"] == who and t["formula"]), None
+            (
+                t["formula"]
+                for t in reversed(snapshot)
+                if t["who"] == who and t["formula"]
+            ),
+            None,
         )
         f = action["formula"]
         known = evidence(who, snapshot, seeds)
@@ -259,6 +298,11 @@ def execute(truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None
             unknown=sum(c.get("unknown", 0) for c in attempts),
             seconds=sum(c["seconds"] for c in attempts),
         )
+        turn["feedback"] = (
+            [dict(x, response=response(turn, x, bad)) for x in attempts[0]["feedback"]]
+            if any(not c.get("unknown") for c in attempts)
+            else []
+        )
         ledger.append(turn)
         return turn
 
@@ -284,7 +328,9 @@ def execute(truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None
                     groups = {}
                     for t in turns:
                         if t["formula"]:
-                            t["group"] = groups.setdefault(key(t["formula"]), len(groups) + 1)
+                            t["group"] = groups.setdefault(
+                                key(t["formula"]), len(groups) + 1
+                            )
                 emit(
                     "release",
                     stage=stage,

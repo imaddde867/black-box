@@ -161,3 +161,21 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(sum(n for _, _, n in PLAN), 2000)
         self.assertEqual(sum(n for _, n, _ in PLAN), 6)
         self.assertEqual(key("x*(y+z)"), key("z*x+x*y"))
+
+    def test_paired_release(self):
+        import tempfile
+
+        import studio
+
+        _, saved, _ = self.simulate()
+        for e in saved:
+            e.update(gpu={}, at=1)
+        with tempfile.TemporaryDirectory() as path, patch.multiple(
+            studio, events=saved[:-1], folder=Path(path), baseline=saved, create=True
+        ):
+            result = saved[-1]["result"].copy()
+            studio.emit("result", result=result)
+            studio.report(result)
+            self.assertTrue(all(left == right for _, left, right in result["paired"]))
+            self.assertEqual(load(path)[0]["result"]["paired"], result["paired"])
+            self.assertIn("Execution timeline", (Path(path) / "report.md").read_text(encoding="utf8"))

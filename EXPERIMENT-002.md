@@ -67,3 +67,21 @@ The slots endpoint showed 1, 2 and 4 busy slots respectively. A second pass with
 - protocol.py projects context, validates actions, enforces limits and releases complete waves.
 - measure.py groups votes and scores held-out predictions after the final barrier.
 - studio.py records sessions and serves studio.html. The browser has no endpoint for sending messages to scientists.
+
+## D with numerical verification
+
+Run `./Agora2.ps1 -Verify` (port 8775, manual START). It selects the first completed local D by timestamp. Use `-Compare runs/<baseline-directory>` to pin it. Use `./Agora2.ps1 -Replay runs/<session>` for offline review. Close a previous observer on the same port before changing sessions.
+
+Only verify changes in the protocol. The saved peer is used after voting for evaluation. Startup compares recorded settings, sampling, model, intended engine flags, build, seed policy, plan, task and historical source. A running engine's launch flags are not independently attested by its model name. Keep the same server. No correction to the retry policy.
+
+The prompt builder appends the first disagreeing visible row to each visible, contradicted notebook entry. Exact integer evaluation uses the canonical polynomial. There is no fitting, automatic query or held-out access. The blue strip shows one such entry, preferring the latest own example. The prediction is computed for the observer only. The prompt receives just the appended measurement. Expand the counterexample table for every completed exposure. Orange checks at submission are observer diagnostics. A discrepancy on a final vote has no later opportunity for feedback.
+
+Each response is compared with each annotated source formula, including repeated historical entries. Counts therefore weight repeated proposals. A different expression can already have been in use. Check the symbolic revision marker separately. Consistency uses the recipient's pre-turn rows. An empty optional field alone cannot establish withdrawal. Explicit abstentions and invalid replies stay separate. These are associations, never evidence of intent. Consistency does not prove recovery. The common 128 cases exclude both arms' observations and historical inputs. Original scores stay separate. One pair is exploratory.
+
+### First D audit
+
+Sage's final attempt and retry exhausted 220 and 130 tokens. JSON ended inside evidence and then after a comma. Both fragments contained an admissible polynomial. Neither was a ballot. The parser correctly rejected both. Finish reasons were unavailable historically and are now captured when supplied. A future short-evidence retry would be a separate intervention.
+
+All seven waves had four overlapping streamed responses on four distinct server slots. Four-way seconds were 5.609, 3.718, 3.859, 5.437, 5.265, 2.047 and 8.125. That covers 42.4% of summed first-to-last content windows including the solo retry. The benchmark used balanced 160-token outputs and short prompts. In D, prompt sizes grew, decode rates varied, and uneven lengths left idle slots. The 32.12 aggregate tokens/s includes prefill and retry but excludes presentation gaps. System-wide samples cannot attribute load to a particular process.
+
+The report lists each attempt including retry, content span, server prefill and decode, context tokens, and estimated completion-to-release wait. Server durations overlap across slots. Client content arrivals approximate decoding and include transport effects. Resource peaks are sampled about once per second in new runs and at event boundaries historically. Unknown request usage stays unverified. The timeline uses a separate scale per wave.
