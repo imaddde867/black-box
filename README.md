@@ -1,5 +1,16 @@
 # Project Agora
 
+A local lab for observing how language models test mathematical claims. Experiment 001 compares solo, independent and communicating investigators. Experiment 002 delays communication until disclosure. Experiments 002.1 and 003 vary what numerical evidence reaches each scientist.
+
+| Study | PowerShell | Feedback |
+|---|---|---|
+| 001 | `.\Agora.ps1` | Historical A/B/C |
+| 002 · D0 | `.\Agora2.ps1` | Off |
+| 002.1 · D1 | `.\Agora2.ps1 -Verify` | Conflicting measurement |
+| [003 · D2](EXPERIMENT-003.md) | `.\Agora3.ps1` | Prediction, measurement and error |
+
+Complete D0 and D1 locally in order before D2. Each launcher waits for START. Use `-Replay latest` with the corresponding launcher, or specify the saved folder. Stop the multi-slot services with `.\Stop-Agora2.ps1` when idle. For a standalone D2 demonstration use `python studio.py --explicit --control interaction --open`.
+
 **[Experiment 002 · Independent thought before collaboration](EXPERIMENT-002.md)** — four concurrent scientists, synchronized disclosure, discussion and private votes. Launch with `.\Agora2.ps1`. Stop the other engine before switching experiments.
 
 ## Experiment 001
