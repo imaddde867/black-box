@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agora · The Black Box</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1115;color:#edf2ed;font:15px/1.53 "Segoe UI",sans-serif;--line:#29353b;--green:#97f2c5;--dim:#a1b1b8}
+main{width:min(1480px,96%);margin:auto;padding:20px 0}header,.row,.tools,.person,.between{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.between{justify-content:space-between}header{margin-bottom:18px}h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,3vw,34px);letter-spacing:-1px;font-weight:550}h2{font-size:17px;font-weight:600}h3{font-size:25px;letter-spacing:-.6px}
+small,.mono,button,select,code,td,th{font:13px/1.5 Consolas,monospace}
+small,th{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--dim)}.green,code{color:var(--green)}.dim{color:var(--dim)}
+button,select,a{border-radius:7px;background:#172229;border:1px solid #35454e;color:#edf2ed;padding:9px 14px;cursor:pointer;text-decoration:none}
+button:hover,a:hover,select:hover{border-color:var(--green)}#start{background:var(--green);font-weight:bold;font-size:16px;color:#0c2821;padding:12px 32px;letter-spacing:1px}
+.modes,.stats,.grid{display:grid;gap:12px}.modes{grid-template-columns:repeat(3,1fr)}
+.mode,section,.stats{background:#121c22;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.mode{text-align:left;padding:13px 15px;display:flex;align-items:center;gap:12px;font:600 16px "Segoe UI";color:#b4c3cb}
+.mode b,.avatar{width:32px;height:32px;display:grid;place-items:center;background:#24343e;border-radius:8px;font:600 15px Consolas}
+.mode.active{border-color:#69bd9a;background:#132b27;color:var(--green)}.active b{background:#20493b}.mode small{margin-left:auto}
+.stats{grid-template-columns:repeat(6,1fr);margin:14px 0;padding:13px 16px;gap:8px}.stats div+div{border-left:1px solid var(--line);padding-left:16px}.stats strong{font:17px Consolas;display:block;margin-top:3px}
+.grid{grid-template-columns:1.55fr 1fr}.bar{padding:14px 18px;border-bottom:1px solid var(--line)}.area{height:clamp(410px,calc(100vh - 355px),930px);overflow:auto;scrollbar-color:#40515b transparent}
+#feed{padding:0 20px 20px;overflow-anchor:none}article{padding:18px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}article p{margin:8px 0;white-space:pre-wrap}article code{font-size:16px}article small{letter-spacing:.3px}
+.avatar{background:color-mix(in srgb,currentColor 12%,transparent);border-radius:50%}
+.person{gap:7px}.person small{font-size:11px}.person.live{color:var(--green)}#people{gap:18px;padding:12px 18px;border-bottom:1px solid var(--line)}.warn{color:#ffb295}
+table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:8px 13px;border-bottom:1px solid var(--line)}th{background:#19262d}td{font-size:14px}td:last-child{color:var(--green)}.scroll{overflow:auto}
+#intro{display:grid;place-items:center;text-align:center;padding:35px 5%;min-height:360px;background:radial-gradient(ellipse,#1c3539,transparent 70%)}#intro p{max-width:435px;color:#bfd0d3;margin:10px auto}
+#book .bar{background:#17242b}footer{margin-top:14px;color:var(--dim)}#summary{padding:16px;margin-bottom:14px}#summary p{margin:7px 0}#summary td{white-space:nowrap}#summary th{letter-spacing:0}#summary table{margin:15px 0}#summary details{margin:10px 0}
+summary{cursor:pointer;color:var(--green)}[hidden]{display:none!important}.blink{animation:pulse 1.4s infinite}@keyframes pulse{50%{opacity:.45}}
+@media(max-width:980px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,1fr)}.mode small{display:none}.mode{font-size:13px;padding:7px}.modes{gap:5px}.stats strong{font-size:14px}.area{height:480px}}
+</style>
+<main>
+<header><div><small class="green">◈ &nbsp; PROJECT AGORA &nbsp; / &nbsp; EXPERIMENT 001</small><h1>The Black Box</h1></div>
+<div class="tools"><button id="reveal">Reveal formula</button><select id="delay" aria-label="Presentation delay"><option value="0">No delay</option><option value="1" selected>1s / turn</option><option value="4">4s / turn</option><option value="8">8s / turn</option></select><button hidden id="skip">Next ›</button><button hidden id="pause">Pause</button><button hidden id="reset">New run</button><button id="start" disabled>START ▶</button></div></header>
+<div id="alert" class="warn"></div><div class="modes" id="modes"></div><div class="stats" id="stats"></div>
+<section id="summary" hidden></section>
+<div class="grid"><section><div class="bar between"><h2>Research feed</h2><small id="status" class="green"></small></div>
+<div id="people" class="row"></div><div class="area" id="feed"></div></section>
+<section><div class="bar between"><h2>Laboratory notebook</h2><small id="count"></small></div><div class="area" id="book"></div></section></div>
+<footer class="between mono"><span id="engine"></span><span id="path"></span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const titles={A:'Lone Scientist',B:'Independent Committee',C:'Collaborative Laboratory'}
+let log=[],s={},selected='',replay=false,pos=0,next=0,held=false,version='',last='',view=[],busy=false
+const post=path=>fetch('/'+path,{method:'POST'}), color=a=>['#89cdfb','#efacff','#ffc682','#97f2c5'][s.names.indexOf(a)%4]||'#b9c9cc'
+const by=a=>'<b style="color:'+color(a)+'">'+esc(a)+'</b>', clock=t=>new Date(t*1000).toLocaleTimeString(), duration=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
+const intro=`<div id="intro"><div>
+<svg width="190" height="144" viewBox="0 0 190 144" fill="none" stroke="#90e4c4" stroke-linejoin="round">
+<path opacity=".5" stroke-dasharray="3 5" d="M5 45L95 94L185 45M5 98L95 49L185 98M95 2V142"/>
+<path fill="#091319" d="M95 12L149 42V101L95 132L41 101V42Z"/>
+<path fill="#234641" d="M95 12L149 42L95 73L41 42Z"/><path fill="#112d2b" d="M95 73L149 42V101L95 132Z"/>
+<path d="M6 48L42 68M6 65L42 85M6 82L42 102M149 72L185 52"/>
+<g fill="#97f2c5"><circle cx="6" cy="48" r="3"/><circle cx="6" cy="65" r="3"/><circle cx="6" cy="82" r="3"/><circle cx="185" cy="52" r="3"/></g>
+<text x="60" y="101" font-size="30" fill="#97f2c5" stroke="none">?</text></svg>
+<h3>One hidden rule. Three investigations.</h3>
+<p>Can a team discover what one scientist misses? Each group starts with the same eight measurements and gets up to 24 new tests.</p>
+<small class="green">Press START to watch A → B → C</small></div></div>`
+function entry(e){
+ let head='<div class="between"><div class="row">'+by(e.who)+'<small>→ '+esc(e.to)+'</small></div><small>#'+e.id+' · '+clock(e.time)+'</small></div>'
+ if(e.kind==='usage')return e.error?'<article class="warn"><details><summary>#'+e.id+' '+esc(e.who)+' · rejected · '+esc(e.error)+'</summary>'+esc(e.raw)+'</details></article>':''
+ if(e.kind==='abstain')return '<article>'+by(e.who)+' · No valid ballot</article>'
+ if(e.kind!=='turn')return ''
+ return '<article>'+head+'<p>'+esc(e.note)+'</p>'+(e.formula?'<small>'+(e.final?'Ballot':e.revision?'Revised hypothesis':'Hypothesis')+'</small> &nbsp;<code>'+esc(e.formula)+'</code>':'')+e.results.map(([a,p,v])=>'<div class="mono green">Measured · ('+p.join(', ')+') → '+v+'</div>').join('')+'</article>'
+}
+function comparison(all){
+ let scores=all.filter(e=>e.kind==='result'),end=all.find(e=>e.kind==='complete')
+ $('summary').hidden=!end
+ if(!end)return
+ $('summary').innerHTML='<div class="between"><h2>Verified results · 128 unseen inputs</h2><a href="/report" target="_blank">Markdown report ↗</a></div><div class="scroll"><table><tr>'+['Arm','Answer','Truth','Recovery','Accuracy','MAE','Tests','Output','Input','Wall','Inference','Revisions','Vote'].map(x=>'<th>'+x+'</th>').join('')+'</tr>'+scores.map(({result:r})=>'<tr>'+[r.mode,r.formula,end.truth,r.verdict,r.accuracy==null?'—':(100*r.accuracy).toFixed(2)+'%',r.mae?.toFixed(3)??'—',r.queries,r.tokens,r.inputs,r.wall+'s',r.inference+'s',r.revisions,r.agreement].map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</table></div>'+scores.map(({result:r})=>'<details><summary>'+titles[r.mode]+' · ballots</summary>'+Object.entries(r.ballots).map(([a,f])=>'<p>'+by(a)+' · '+esc(f||'invalid')+'</p>').join('')+'</details>').join('')+'<h2>Collaboration · event references</h2>'+scores.at(-1).analysis.map(x=>'<p>'+esc(x)+'</p>').join('')
+}
+function render(){
+ let all=replay?log.slice(0,pos):log,starts=all.filter(e=>e.kind==='begin'),current=starts.at(-1)?.mode||'A',mode=selected||current
+ let begin=starts.find(e=>e.mode===mode),after=starts.find(e=>e.id>begin?.id)
+ view=begin?all.slice(begin.id,after?after.id-1:undefined):[]
+ let tail=view.at(-1),call=tail?.kind==='calling'?tail:null,turns=view.filter(e=>e.kind==='turn'),uses=view.filter(e=>e.kind==='usage'),spent=uses.reduce((n,e)=>n+e.tokens,0),inputs=uses.reduce((n,e)=>n+e.inputs,0)
+ let tests=turns.flatMap(e=>e.results),lastCall=view.findLast(e=>e.kind==='calling'),r=tail?.result,active=s.status==='running'&&!replay
+ let roster=begin?.names||[s.names[0]],running=replay?pos<log.length:active,paused=replay?held:s.paused
+ $('reset').hidden=s.offline||!['complete','error'].includes(s.status);$('start').hidden=running;$('start').disabled=s.status==='error';$('start').textContent=replay||s.status==='complete'?'REPLAY ↻':'START ▶'
+ $('pause').hidden=$('skip').hidden=!running;$('pause').textContent=paused?'Resume':'Pause'
+ $('status').textContent=(replay?'Replay · ':'')+(paused?'Paused after turn':r?'Closed':lastCall?(lastCall.final?'Ballots':'Round '+lastCall.rnd+' / '+begin.rounds)+(lastCall.retry?' · retry':''):begin?'Opening':'Ready')
+ $('engine').textContent=s.model+' · llama.cpp · localhost'
+ $('path').textContent=s.path||'Sequential inference · 1 GPU'
+ let t=begin?(r?.wall??((replay?tail?.time||begin.time:Date.now()/1000)-begin.time)):0
+ let speed=uses.at(-1)?.timings?.predicted_per_second
+ $('stats').innerHTML=Object.entries({'Tests left':s.queries-tests.length+' / '+s.queries,'Generated':spent+' / '+s.tokens,'Prompt tokens':inputs,'Last decode':speed?speed.toFixed(1)+' t/s':'—','Elapsed':duration(t),'GPU · VRAM':replay?tail?.gpu:s.gpu}).map(([k,v])=>'<div><small>'+k+'</small><strong>'+esc(v)+'</strong></div>').join('')
+ if(s.status==='error')$('status').textContent='Stopped'
+ let stamp=[mode,all.length,replay,paused,s.status].join()
+ if(stamp!==version){
+  $('modes').innerHTML=Object.entries(titles).map(([m,title])=>'<button class="mode '+(m===mode?'active':'')+'" data-mode="'+m+'" '+(starts.some(e=>e.mode===m)?'':'disabled')+'><b>'+m+'</b>'+title+'<small>'+(all.some(e=>e.result?.mode===m)?'✓ Done':current===m?begin?replay?'Replay':'Live':'Ready':'Queued')+'</small></button>').join('')
+  $('people').innerHTML=roster.map(a=>'<div class="person"><span class="avatar" style="color:'+color(a)+'">'+esc(a[0])+'</span><div>'+by(a)+'<br><small class="'+(call?.who===a?'green blink':'')+'">'+(call?.who===a?'Generating':r||turns.some(e=>e.final&&e.who===a)?'Finished':'Waiting')+'</small></div></div>').join('')
+  let feed=$('feed'),follow=last!==mode||feed.scrollHeight-feed.scrollTop-feed.clientHeight<70
+  feed.innerHTML=begin?view.map(entry).join('')+(call?'<article>'+by(call.who)+' <small> · streaming</small><p id="draft"></p></article>':''):intro
+  if(follow)feed.scrollTop=feed.scrollHeight
+  $('count').textContent=tests.length+' tests · '+(s.tokens-spent)+' tokens left'
+  const failed=turns.at(-1)?.failed||{}
+  let hypotheses=turns.filter(e=>e.formula).reverse().map(e=>{
+   let bad=failed[e.id]||e.conflict
+   return '<div class="bar">'+by(e.who)+' <small>#'+e.id+(e.final?' ballot':e.revision?' revision':'')+'</small> &nbsp;<code>'+esc(e.formula)+'</code>'+(bad?'<div class="warn mono">Contradicted at ('+bad+')</div>':'')+'</div>'
+  }).join('')
+  $('book').innerHTML='<div class="bar"><small>Observations · newest first</small></div><div style="max-height:46%;overflow:auto"><table><tr><th>Source</th><th>x</th><th>y</th><th>z</th><th>f</th></tr>'+[...(begin?.rows||[]),...tests].reverse().map(([a,p,v])=>'<tr><td>'+by(a)+'</td>'+p.map(x=>'<td>'+x+'</td>').join('')+'<td>'+v+'</td></tr>').join('')+'</table></div><div class="bar"><small>Hypotheses & ballots · '+new Set(turns.filter(e=>e.formula).map(e=>e.who)).size+' authors</small></div>'+(hypotheses||'<div class="bar dim">Awaiting proposals</div>')
+  if(!begin)$('book').innerHTML='<div class="bar"><small>Protocol</small></div>'+['A · One scientist controls the full budget.','B · Four private investigations end in a vote.','C · Four scientists share evidence and exchange messages.'].map(x=>'<div class="bar">'+x+'</div>').join('')+'<div class="bar"><small>After the investigation</small><p>Compare exact recovery, prediction errors and cost on 128 unseen cases per group.</p></div>'
+  comparison(all);last=mode;version=stamp
+ }
+ if($('draft')){
+  let d=replay?'':s.draft,part=d.match(/"note"\s*:\s*"((?:[^"\\]|\\.)*)/),formula=d.match(/"formula"\s*:\s*"([^"]*)/)
+  let box=$('feed'),follow=box.scrollHeight-box.scrollTop-box.clientHeight<65
+  $('draft').textContent=(d.match(/"to"\s*:\s*"([^"]+)"/)?.[1]||'')+' · '+(part?.[1]||'…')+(formula?' · '+formula[1]:'')
+  if(follow)box.scrollTop=box.scrollHeight
+ }
+}
+function step(){
+ let i=log.findIndex((e,j)=>j>=pos&&['turn','complete','abstain'].includes(e.kind))
+ pos=i<0?log.length:i+1;next=Date.now()+Math.max(300,1000*Number($('delay').value));render()
+}
+$('reset').onclick=async()=>{await post('reset');location.reload()}
+$('start').onclick=async()=>{
+ if(s.status==='complete'||replay){replay=true;pos=0;selected='';held=false;step();return}
+ $('start').disabled=true;await post('start');log=[];selected='';version=''
+}
+$('pause').onclick=()=>replay?held=!held:post('pause')
+$('skip').onclick=()=>replay?step():post('skip')
+$('delay').onchange=e=>{if(!replay)post('delay/'+e.target.value)}
+$('reveal').onclick=async()=>{let b=$('reveal');b.textContent=b.textContent==='Reveal formula'?'f = '+await (await fetch('/truth')).json():'Reveal formula'}
+$('modes').onclick=e=>{let m=e.target.closest('button')?.dataset.mode;if(m){selected=m===log.slice(0,replay?pos:undefined).findLast(e=>e.kind==='begin')?.mode?'':m;render()}}
+async function poll(){
+ try{
+  if(!replay){
+   let old=s.path
+   s=await (await fetch('/state?from='+log.length+'&run='+encodeURIComponent(old||''))).json()
+   if(old!==s.path){log=[];selected='';version=''}
+   log.push(...s.events)
+   if(s.status==='replay'){replay=true;held=true;pos=0;step()}
+  }
+  $('alert').textContent=s.error||''
+  if(replay&&!held&&Date.now()>next&&pos<log.length)step()
+  render()
+ }catch(err){$('alert').textContent='Observer · '+err.message}
+ setTimeout(poll,220)
+}
+poll()
+</script></html>
