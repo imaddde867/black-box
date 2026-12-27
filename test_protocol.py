@@ -109,7 +109,13 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(r["consensus"], "none")
 
     def test_old_empty_ballot_and_new_parser(self):
-        payload = {"to": "Ballot", "note": "Evidence", "formula": "", "tests": [], "ready": True}
+        payload = {
+            "to": "Ballot",
+            "note": "Evidence",
+            "formula": "",
+            "tests": [],
+            "ready": True,
+        }
         with self.assertRaisesRegex(ValueError, "invalid polynomial"):
             lab.decode(json.dumps(payload), ["Ballot"], 0, True)
         form = prompt("Atlas", "vote", 0, [], [], Settings())[1]
@@ -127,9 +133,19 @@ class ProtocolTests(unittest.TestCase):
         r, ev, p = self.simulate()
         slower, _, p2 = self.simulate(0.003)
         self.assertEqual(p, p2)
-        for k in ("formula", "queries", "tests", "initial", "final", "generated", "accuracy"):
+        for k in (
+            "formula",
+            "queries",
+            "tests",
+            "initial",
+            "final",
+            "generated",
+            "accuracy",
+        ):
             self.assertEqual(r[k], slower[k])
-        with patch.object(Path, "read_text", return_value="\n".join(map(json.dumps, ev))):
+        with patch.object(
+            Path, "read_text", return_value="\n".join(map(json.dumps, ev))
+        ):
             self.assertEqual(load("saved"), json.loads(json.dumps(ev)))
 
     def test_original_regression_if_available(self):
@@ -170,12 +186,52 @@ class ProtocolTests(unittest.TestCase):
         _, saved, _ = self.simulate()
         for e in saved:
             e.update(gpu={}, at=1)
-        with tempfile.TemporaryDirectory() as path, patch.multiple(
-            studio, events=saved[:-1], folder=Path(path), baseline=saved, create=True
+        with (
+            tempfile.TemporaryDirectory() as path,
+            patch.multiple(
+                studio,
+                events=saved[:-1],
+                folder=Path(path),
+                baseline=saved,
+                create=True,
+            ),
         ):
             result = saved[-1]["result"].copy()
             studio.emit("result", result=result)
             studio.report(result)
             self.assertTrue(all(left == right for _, left, right in result["paired"]))
             self.assertEqual(load(path)[0]["result"]["paired"], result["paired"])
-            self.assertIn("Execution timeline", (Path(path) / "report.md").read_text(encoding="utf8"))
+            self.assertIn(
+                "Execution timeline",
+                (Path(path) / "report.md").read_text(encoding="utf8"),
+            )
+
+    def test_three_arm_report(self):
+        import tempfile
+
+        import studio
+
+        _, saved, _ = self.simulate()
+        for e in saved:
+            e.update(gpu={}, at=1)
+        result = saved[-1]["result"].copy()
+        result["comparison"] = result["comparison"] * 3
+        with (
+            tempfile.TemporaryDirectory() as path,
+            patch.multiple(
+                studio,
+                events=saved[:-1],
+                folder=Path(path),
+                baseline=saved,
+                off=saved,
+                implicit_cost=0,
+                create=True,
+            ),
+            patch.dict(studio.state, settings={"verify": "explicit"}),
+        ):
+            studio.emit("result", result=result)
+            studio.report(result)
+            self.assertTrue(all(a == b == c for _, a, b, c in result["trio"]))
+            self.assertIn(
+                "|D0|D1|D2|", (Path(path) / "report.md").read_text(encoding="utf8")
+            )

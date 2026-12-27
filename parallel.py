@@ -88,7 +88,11 @@ def infer(prompt, limit, seed, callback=lambda s, t: None, schema=None):
 
 def resources():
     gpu = subprocess.check_output(
-        ["nvidia-smi", "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"],
+        [
+            "nvidia-smi",
+            "--query-gpu=memory.used,utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ],
         text=True,
         timeout=4,
         creationflags=subprocess.CREATE_NO_WINDOW,
@@ -110,7 +114,9 @@ def bench(n):
         )
         barrier.wait(timeout=10)
         t = time.monotonic() - start
-        result = infer(prompt + " Write 500 words on experimental design.", 160, 730 + i)
+        result = infer(
+            prompt + " Write 500 words on experimental design.", 160, 730 + i
+        )
         result.pop("raw")
         return dict(start=t, **result)
 
@@ -118,11 +124,17 @@ def bench(n):
     with ThreadPoolExecutor(n) as pool:
         futures = [pool.submit(worker, i) for i in range(n)]
         while not all(f.done() for f in futures):
-            samples.append(dict(**resources(), busy=sum(s["is_processing"] for s in get("/slots"))))
+            samples.append(
+                dict(**resources(), busy=sum(s["is_processing"] for s in get("/slots")))
+            )
             time.sleep(0.16)
         rows = [f.result() for f in futures]
-    elapsed = max(r["start"] + r["seconds"] for r in rows) - min(r["start"] for r in rows)
-    overlap = min(r["start"] + r["last"] for r in rows) - max(r["start"] + r["first"] for r in rows)
+    elapsed = max(r["start"] + r["seconds"] for r in rows) - min(
+        r["start"] for r in rows
+    )
+    overlap = min(r["start"] + r["last"] for r in rows) - max(
+        r["start"] + r["first"] for r in rows
+    )
     return {
         "n": n,
         "elapsed": elapsed,
@@ -141,3 +153,34 @@ if __name__ == "__main__":
     Path("runs/parallel-bench.json").write_text(json.dumps(data, indent=2))
     for b in data:
         print(b["n"], b["tps"], b["overlap"], b["peaks"])
+
+
+def token_count(text):
+    """Use the same local chat template and tokenizer as generation."""
+
+    def post(path, **body):
+        req = runtime.Request(
+            URL + path, json.dumps(body).encode(), {"Content-Type": "application/json"}
+        )
+        with runtime.http.open(req, timeout=15) as result:
+            return json.load(result)
+
+    formatted = post(
+        "/apply-template",
+        messages=[{"role": "user", "content": text}],
+        chat_template_kwargs={"enable_thinking": False},
+    )["prompt"]
+    return len(
+        post("/tokenize", content=formatted, add_special=True, parse_special=True)[
+            "tokens"
+        ]
+    )
+
+
+def preflight(text, limit):
+    n = token_count(text)
+    if n + limit > 6144:
+        raise ValueError(
+            f"Context overflow: {n} prompt + {limit} reserved > 6144. Stopped without trimming."
+        )
+    return n

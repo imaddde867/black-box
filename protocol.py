@@ -17,7 +17,7 @@ from telemetry import response
 @dataclass(frozen=True)
 class Settings:
     arm: str = "D"
-    verify: bool = False
+    verify: bool | str = False
     discourage_repeat: bool = False
     scale: int = 1
     degree: int = 4
@@ -85,6 +85,13 @@ def prompt(who, stage, count, ledger, seeds, cfg, feedback=None):
         if t["stage"] == "proposal":
             line += f" | self confidence {t.get('confidence')}, reported contradictions {t.get('contradictions', '')}"
         if cfg.verify and (bad := conflict(t["formula"], rows)):
+            predicted = predict(t["formula"], bad[:3])
+            annotation = f"observed counterexample {bad}"
+            if cfg.verify == "explicit":
+                annotation = (
+                    f"check (x,y,z)=({bad[0]},{bad[1]},{bad[2]}) predicted {predicted}, "
+                    f"measured {bad[3]}, absolute error {abs(predicted - bad[3])}: CONTRADICTED"
+                )
             if feedback is not None:
                 feedback.append(
                     {
@@ -93,10 +100,11 @@ def prompt(who, stage, count, ledger, seeds, cfg, feedback=None):
                         "scope": "own" if t["who"] == who else "peer",
                         "formula": t["formula"],
                         "row": bad,
-                        "predicted": predict(t["formula"], bad[:3]),
+                        "predicted": predicted,
+                        "text": annotation,
                     }
                 )
-            line += f" | observed counterexample {bad}"
+            line += " | " + annotation
         notes.append(line)
     task = {
         "private": "Investigate and choose informative new tests.",
@@ -182,8 +190,11 @@ def execute(
     def prepare(who, snapshot):
         feedback = []
         text, form = prompt(who, stage, count, snapshot, seeds, cfg, feedback)
-        if notify:
-            notify(who, feedback)
+        plain = (
+            prompt(who, stage, count, snapshot, seeds, Settings())[0]
+            if cfg.verify == "explicit"
+            else ""
+        )
         remaining = limit * cfg.scale
         attempts = []
         for attempt in range(2):
@@ -195,6 +206,17 @@ def execute(
                 if stage == "vote" and attempt == 0
                 else remaining
             )
+            counts = {}
+            if cfg.verify == "explicit":
+                n = parallel.preflight(text, cap)
+                counts = {
+                    "preflight": n,
+                    "feedback_tokens": n - parallel.token_count(plain)
+                    if feedback
+                    else 0,
+                }
+            if notify:
+                notify(who, feedback)
             tick = time.monotonic()
             prior = sum(c["tokens"] for c in attempts)
 
@@ -222,6 +244,7 @@ def execute(
                     "limit": cap,
                 }
             result.update(
+                **counts,
                 feedback=feedback,
                 who=who,
                 stage=stage,
@@ -239,7 +262,9 @@ def execute(
                 return parse(result["raw"], form, cfg.degree), attempts
             except ValueError as exc:
                 result["error"] = str(exc)
-                text += f"\nRetry: {exc}. Use short valid JSON and explicit *."
+                retry = f"\nRetry: {exc}. Use short valid JSON and explicit *."
+                text += retry
+                plain += retry
         return {
             "to": "Self",
             "note": "",
@@ -303,6 +328,10 @@ def execute(
             if any(not c.get("unknown") for c in attempts)
             else []
         )
+        if cfg.verify == "explicit":
+            from evidence import annotate
+
+            annotate(turn, snapshot, known)
         ledger.append(turn)
         return turn
 
