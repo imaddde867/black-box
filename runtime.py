@@ -40,18 +40,21 @@ def boot():
     raise RuntimeError("Local model unavailable. See engine.log")
 
 
-def generate(prompt, limit, seed, callback=lambda s: None, schema=None):
-    data = dict(model=MODEL, messages=[dict(role="user", content=prompt)],
+def generate(prompt, limit, seed, callback=lambda s: None, schema=None, *, endpoint=URL, model=MODEL, timeout=180):
+    data = dict(model=model, messages=[dict(role="user", content=prompt)],
                 max_tokens=limit, seed=seed, stream=True, stream_options={"include_usage": True},
                 chat_template_kwargs={"enable_thinking": False}, **SAMPLING)
+    if endpoint != URL:
+        data["timings_per_token"] = True
     if schema:
         data["response_format"] = dict(type="json_schema", json_schema=dict(name="turn", schema=schema))
-    request = Request(URL + "/v1/chat/completions", json.dumps(data).encode(),
+    request = Request(endpoint + "/v1/chat/completions", json.dumps(data).encode(),
                       {"Content-Type": "application/json"})
     start = time.monotonic()
+    first = last = None
     answer = ""
     usage = timings = None
-    with http.open(request, timeout=180) as stream:
+    with http.open(request, timeout=timeout) as stream:
         for line in stream:
             if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
                 continue
@@ -59,11 +62,20 @@ def generate(prompt, limit, seed, callback=lambda s: None, schema=None):
             usage = obj.get("usage") or usage
             timings = obj.get("timings") or timings
             for choice in obj.get("choices", []):
-                answer += choice["delta"].get("content") or ""
-                callback(answer)
+                delta = choice['delta'].get('content')
+                if not delta:
+                    continue
+                last = time.monotonic()
+                first = first or last
+                answer += delta
+                if endpoint == URL:
+                    callback(answer)
+                else:
+                    callback(answer,timings or {})
     if not usage or not 0 < usage["completion_tokens"] <= limit:
         raise RuntimeError("Unverified token count. Stopping to protect budget.")
     return dict(raw=answer, tokens=usage["completion_tokens"], inputs=usage["prompt_tokens"],
+                first=(first or start)-start, last=(last or start)-start,
                 seconds=time.monotonic()-start, timings=timings, seed=seed, limit=limit)
 
 
