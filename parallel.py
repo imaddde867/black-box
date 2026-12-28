@@ -86,22 +86,29 @@ def infer(prompt, limit, seed, callback=lambda s, t: None, schema=None):
     )
 
 
-def resources():
+def resources(power=False):
     gpu = subprocess.check_output(
         [
             "nvidia-smi",
-            "--query-gpu=memory.used,utilization.gpu",
+            "--query-gpu=memory.used,utilization.gpu"
+            + (",power.draw" if power else ""),
             "--format=csv,noheader,nounits",
         ],
         text=True,
         timeout=4,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
-    vram, load = map(int, gpu.splitlines()[0].split(","))
+    parts = gpu.splitlines()[0].split(",")
+    vram, load = map(int, parts[:2])
     mem = (ctypes.c_ulonglong * 8)()
     mem[0] = 64
     ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem))
-    return {"vram": vram, "load": load, "ram": round((mem[1] - mem[2]) / 2**30, 2)}
+    sample = {"vram": vram, "load": load, "ram": round((mem[1] - mem[2]) / 2**30, 2)}
+    if power:
+        sample["available"] = round(mem[2] / 2**30, 2)
+        if parts[2].strip().replace(".", "", 1).isdigit():
+            sample["watts"] = float(parts[2])
+    return sample
 
 
 def bench(n):
@@ -155,7 +162,7 @@ if __name__ == "__main__":
         print(b["n"], b["tps"], b["overlap"], b["peaks"])
 
 
-def token_count(text):
+def token_count(text, thinking=False):
     """Use the same local chat template and tokenizer as generation."""
 
     def post(path, **body):
@@ -168,7 +175,7 @@ def token_count(text):
     formatted = post(
         "/apply-template",
         messages=[{"role": "user", "content": text}],
-        chat_template_kwargs={"enable_thinking": False},
+        chat_template_kwargs={"enable_thinking": thinking},
     )["prompt"]
     return len(
         post("/tokenize", content=formatted, add_special=True, parse_special=True)[
@@ -177,8 +184,8 @@ def token_count(text):
     )
 
 
-def preflight(text, limit):
-    n = token_count(text)
+def preflight(text, limit, thinking=False):
+    n = token_count(text, thinking) if thinking else token_count(text)
     if n + limit > 6144:
         raise ValueError(
             f"Context overflow: {n} prompt + {limit} reserved > 6144. Stopped without trimming."

@@ -1,5 +1,7 @@
 # Project Agora
 
+[Experiment 004](EXPERIMENT-004.md) compares direct and thinking modes under matched ceilings. Start the Qwen3 observer with `python studio.py --four A --open`. Only a manual START launches an official run. Qwen4 is pending hardware validation.
+
 A local lab for observing how language models test mathematical claims. Experiment 001 compares solo, independent and communicating investigators. Experiment 002 delays communication until disclosure. Experiments 002.1 and 003 vary what numerical evidence reaches each scientist.
 
 | Study | PowerShell | Feedback |

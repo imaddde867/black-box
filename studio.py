@@ -11,6 +11,7 @@ import webbrowser
 from dataclasses import asdict
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -53,6 +54,18 @@ def emit(kind, **data):
             if state.get("settings", {}).get("verify") == "explicit":
                 current = data["result"]
                 current["comparison"][-1]["label"] = "D2 · explicit"
+                if state.get("four"):
+                    from factorial import diagnostics
+
+                    current["comparison"][-1]["label"] = "004-" + state["four"]
+                    current["campaign"] = diagnostics(events, current)
+                    samples = state.get("samples", [])
+                    current["gpu_samples"] = samples.copy()
+                    if samples and all("watts" in v for v in samples):
+                        current["campaign"]["gpu_wh_sampled"] = sum(
+                            (b["at"] - a["at"]) * (a["watts"] + b["watts"]) / 7200
+                            for a, b in pairwise(samples)
+                        )
                 if baseline:
                     current["comparison"][-2]["label"] = "D1 · implicit"
                     current["comparison"][-3]["label"] = "D0 · off"
@@ -107,13 +120,35 @@ def stream(who, text, tokens, speed=0):
             item.update(text=text, tokens=tokens, speed=round(speed, 1))
 
 
+def validate_server():
+    props = parallel.get("/props")
+    if (
+        props.get("model_ftype") != "Q6_K"
+        or parallel.MODEL != runtime.MODEL
+        or parallel.get("/v1/models")["data"][0]["id"] != runtime.MODEL
+        or props["total_slots"] != 4
+        or props["default_generation_settings"]["n_ctx"] != 6144
+        or props["build_info"] != "b11721-ff5a23376"
+    ):
+        raise ValueError("Unvalidated runtime, model or slot configuration")
+    if any(slot["is_processing"] for slot in parallel.get("/slots")):
+        raise RuntimeError("Wait for all slots to be idle")
+
+
 def monitor():
     while True:
         try:
-            sample = parallel.resources()
+            sample = parallel.resources(power=bool(state.get("four")))
+            if state.get("four"):
+                slots = parallel.get("/slots")
+                sample["slots"] = sum(x["is_processing"] for x in slots)
             with lock:
                 state["gpu"] = sample
                 if state["status"] == "running":
+                    if state.get("four") and started:
+                        state.setdefault("samples", []).append(
+                            dict(at=time.monotonic() - started, **sample)
+                        )
                     for k, v in sample.items():
                         peak[k] = max(peak.get(k, 0), v)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -131,7 +166,11 @@ def gate():
 
 def report(r):
     lines = [
-        "# Agora 003 · D2" if "trio" in r else "# Agora 002 · " + r["arm"],
+        "# Agora 004-" + state["four"]
+        if state.get("four")
+        else "# Agora 003 · D2"
+        if "trio" in r
+        else "# Agora 002 · " + r["arm"],
         "",
         f"Rule `{r['truth']}` · vote `{r['formula']}` · {r['agreement']}",
         "",
@@ -155,13 +194,25 @@ def report(r):
     lines += [
         f"- {k} = {v}"
         for k, v in r.items()
-        if k not in ("comparison", "individuals", "tests", "queries", "paired", "trio")
+        if k
+        not in (
+            "comparison",
+            "individuals",
+            "tests",
+            "queries",
+            "paired",
+            "trio",
+            "gpu_samples",
+        )
     ]
     if "trio" in r:
         heads = (
             ["Metric", "D0", "D1", "D2"]
             if len(r["trio"][0]) == 4
-            else ["Metric", "D2 control"]
+            else [
+                "Metric",
+                "004-" + state["four"] if state.get("four") else "D2 control",
+            ]
         )
         lines += [
             "",
@@ -195,9 +246,14 @@ def report(r):
 def run():
     global folder, started
     try:
+        started = 0
         folder = Path("runs") / (
             (
-                ("smoke3-" if args.control else "exp3-")
+                (
+                    ("smoke4-" if args.control else "exp4-") + args.four + "-"
+                    if args.four
+                    else ("smoke3-" if args.control else "exp3-")
+                )
                 if args.explicit
                 else ("smoke2-" if args.control else "exp2-")
             )
@@ -208,6 +264,7 @@ def run():
         folder.mkdir(parents=True)
         state["path"] = str(folder)
         config = {
+            **({"four": args.four, "reserve": 256} if args.four else {}),
             "settings": asdict(cfg),
             "model": parallel.MODEL,
             "options": parallel.OPTIONS,
@@ -234,15 +291,34 @@ def run():
             "gpu": state["gpu"],
         }
         (folder / "config.json").write_text(json.dumps(config, indent=2))
+        state["samples"] = []
         started = time.monotonic()
-        result = execute(truth, cfg, old, emit, gate, stream, peer=peer, notify=notify)
+        options = {}
+        if args.four:
+            from factorial import engine
+
+            thinking = args.four == "B"
+
+            def activity(who, phase):
+                with lock:
+                    state["live"][who]["phase"] = phase
+
+            options = {
+                "infer": engine(thinking),
+                "thinking": thinking,
+                "activity": activity,
+            }
+        result = execute(
+            truth, cfg, old, emit, gate, stream, peer=peer, notify=notify, **options
+        )
         report(result)
         state.update(status="complete", elapsed=result["wall"])
     except Exception as exc:  # noqa: BLE001 - expose worker failures to the local observer
         traceback.print_exc()
-        state.update(status="error", error=str(exc), live={})
-        if started:
-            emit("failure", error=str(exc))
+        with lock:
+            state.update(status="error", error=str(exc), live={})
+            if started:
+                emit("failure", error=str(exc))
 
 
 def load(path):
@@ -286,15 +362,54 @@ class Handler(BaseHTTPRequestHandler):
                 if state["status"] == "running" and started:
                     state["elapsed"] = time.monotonic() - started
                 return self.send(
-                    dict(state, events=events[int(idx) if idx.isdecimal() else 0 :])
+                    dict(
+                        state,
+                        samples=[],
+                        events=events[int(idx) if idx.isdecimal() else 0 :],
+                    )
                 )
         self.send_error(404)
 
     def do_POST(self):
-        if self.headers.get("Origin") != origin or args.replay:
+        if (
+            self.headers.get("Origin") != origin
+            or self.headers.get("Host") != origin[7:]
+            or args.replay
+        ):
             return self.send_error(403)
         with lock:
-            if self.path == "/start" and state["status"] == "ready":
+            if args.four and self.path == "/shutdown" and state["status"] != "running":
+                state["status"] = "stopping"
+                self.send(True)
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            if (
+                args.four
+                and self.path in ("/select/A", "/select/B")
+                and state["status"] in ("ready", "complete", "error")
+            ):
+                if state["status"] != "ready":
+                    events.clear()
+                    peak.clear()
+                    state.update(
+                        status="ready",
+                        path="",
+                        elapsed=0,
+                        paused=False,
+                        error="",
+                        live={},
+                        samples=[],
+                    )
+                    skip.clear()
+                args.four = state["four"] = self.path[-1]
+            elif self.path == "/start" and state["status"] == "ready":
+                if args.four:
+                    try:
+                        validate_server()
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        state["error"] = str(exc)
+                        return self.send_error(409)
+                    state["error"] = ""
                 state["status"] = "running"
                 threading.Thread(target=run, daemon=True).start()
             elif self.path == "/pause":
@@ -311,6 +426,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--four", choices=list("AB"))
+    parser.add_argument("--pilot-scale", type=int, choices=[3, 4], default=3)
     parser.add_argument("--replay")
     parser.add_argument("--control", choices=["linear", "interaction"])
     parser.add_argument(
@@ -326,6 +443,15 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=int, choices=[1, 2], default=1)
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
+    if args.four:
+        args.explicit = True
+        if (
+            args.compare
+            or args.verify
+            or args.scale != 1
+            or (not args.smoke and args.pilot_scale != 3)
+        ):
+            parser.error("004 uses isolated, fixed settings")
     port = (
         8777
         if args.explicit and args.replay
@@ -341,13 +467,19 @@ if __name__ == "__main__":
         if args.verify
         else 8771
     )
+    if args.four:
+        port = 8785 if args.replay else 8784
     origin = f"http://127.0.0.1:{port}"
     if args.replay:
         folder = (
             max(
                 p.parent
                 for p in Path("runs").glob(
-                    "exp3-*/report.md" if args.explicit else "exp2-*/report.md"
+                    f"exp4-{args.four}-*/report.md"
+                    if args.four
+                    else "exp3-*/report.md"
+                    if args.explicit
+                    else "exp2-*/report.md"
                 )
             )
             if args.replay == "latest"
@@ -355,12 +487,14 @@ if __name__ == "__main__":
         )
         config = json.loads((folder / "config.json").read_text())
         events.extend(load(folder))
+        if config.get("four"):
+            state["four"] = config["four"]
         state.update(
             status="replay",
             path=str(folder),
             settings=config["settings"],
             model=config["model"],
-            control=folder.name.startswith(("smoke2-", "smoke3-")),
+            control=folder.name.startswith(("smoke2-", "smoke3-", "smoke4-")),
             historical=[r for r in events[0]["historical"] if "ballots" in r],
         )
     else:
@@ -374,7 +508,7 @@ if __name__ == "__main__":
         truth = {"linear": CONTROL, "interaction": "x*z+y-1"}.get(args.control, SECRET)
         old = (
             history(truth)
-            if not args.control
+            if not args.control and not args.four
             else {"source": "", "points": [], "scores": []}
         )
         if args.explicit:
@@ -385,7 +519,7 @@ if __name__ == "__main__":
                 or args.degree != 4
             ):
                 parser.error("D2 requires unchanged D settings")
-            if not args.control and not args.compare:
+            if not args.four and not args.control and not args.compare:
                 args.compare = next(
                     (
                         str(p.parent)
@@ -399,11 +533,19 @@ if __name__ == "__main__":
                 )
                 if not args.compare:
                     parser.error("Missing completed D1 baseline")
+        if args.four:
+            cfg = Settings(verify="explicit", scale=args.pilot_scale)
+            from factorial import validate_task
+
+            validate_task(truth, args.control)
+            state["four"] = args.four
         baseline = load(args.compare) if args.compare else None
         peer = baseline[-1]["result"] if baseline else None
         if peer and peer["truth"] != truth:
             raise ValueError("Different tasks")
         size = parallel.boot()
+        if args.four:
+            validate_server()
         if baseline and cfg.verify and cfg.arm == "D":
             saved = json.loads((Path(args.compare) / "config.json").read_text())
             expected = {

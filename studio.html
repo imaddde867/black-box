@@ -34,6 +34,17 @@ footer{padding:.8em 0}#warning{color:#ffbd8b}.locked{display:grid;place-items:ce
 <header><div><small class="mint" id="label">◈ PROJECT AGORA / 002</small><h1>Independent thought before collaboration</h1></div>
 <div class="row"><select id="delay" aria-label="Presentation delay"><option value="0">No delay</option><option value="1">1s / round</option><option selected value="3">3s / round</option><option value="7">7s / round</option><option value="15">15s / round</option></select>
 <button id="pause" hidden>Pause</button><button id="next" hidden>Next ›</button><button id="start" disabled>START ▶</button></div></header>
+<section id="campaign" hidden>
+<div class="between"><div class="row">
+<select id="arm" aria-label="Experiment configuration">
+<option value="A">004-A · Qwen3-8B · Direct</option>
+<option value="B">004-B · Qwen3-8B · Thinking</option>
+<option value="C" disabled>004-C · Qwen4-35B-A3B · Direct · unavailable</option>
+<option value="D" disabled>004-D · Qwen4-35B-A3B · Thinking · unavailable</option>
+</select><span id="slots" class="mint"></span></div>
+<span id="account" class="mono"></span></div>
+<small>Qwen3 · llama.cpp · Q6_K · ~9.6 GiB VRAM observed · 6,144 per slot &nbsp; / &nbsp; Qwen4 · Basalt · NVFP4 · 32 GiB file · RAM tier required · unvalidated</small>
+<button id="advance" hidden>Prepare next configuration</button></section>
 <nav id="phases"></nav><div class="metrics" id="metrics"></div><div class="between" id="timeline"></div>
 <p id="warning"></p><div id="body"></div><div id="history"></div><footer class="between muted mono"><span id="model"></span><span id="path"></span></footer>
 </main>
@@ -68,7 +79,7 @@ function card(a,turns,e,live,phaseNo,final){
  const own=turns.filter(t=>t.who===a),p=own.find(t=>t.stage==='proposal'),t=last(own),l=live[a]
  const f=last(own.filter(t=>t.formula)),spent=sum(own,'tokens')+(l?.tokens||0),rows=own.flatMap(t=>t.rows),max=2000*s.settings.scale
  const locked=phaseNo===3&&!final,active=l&&!l.done,shown=phaseNo===1?p:t
- const status=locked?(active?'Preparing':'Sealed'):active?'Generating':l?.done?'At barrier':final?'Revealed':shown?.status==='invalid'?'Failed':shown?'Complete':'Waiting'
+ const status=s.four&&active?(l.phase==='Reasoning'?'Reasoning · '+l.tokens+' generated':l.phase||'Waiting for inference'):locked?(active?'Preparing':'Sealed'):active?'Generating':l?.done?'At barrier':final?'Revealed':shown?.status==='invalid'?'Failed':shown?'Complete':'Waiting'
  const draft=l?.text?.match(/"note"\s*:\s*"((?:[^"\\]|\\.)*)/)?.[1],formula=l?.text?.match(/"formula"\s*:\s*"([^"]*)/)?.[1]
  let speed=l?.speed?l.speed+' t/s':t&&t.seconds?(t.tokens/t.seconds).toFixed(1)+' t/s':'—'
  let text='<div class="formula">'+E(formula||(phaseNo===1||final?shown?.formula||shown?.status:f?.formula)||'No hypothesis yet')+'</div>'
@@ -107,6 +118,21 @@ function render(){
  $('phases').innerHTML=phases.map((x,i)=>'<div class="'+(p===i?'on':'')+'"><b>0'+(i+1)+'</b>'+x+'</div>').join('')
  $('metrics').innerHTML=Object.entries({'Tests':turns.flatMap(t=>t.rows).length+' / 24','Generated':(sum(turns,'tokens')+sum(Object.values(live),'tokens'))+' / '+8000*s.settings.scale,'Prompt':sum(turns,'inputs'),'Inference':sec(inf),'Presentation + overhead':sec(Math.max(0,wall-inf)),'GPU · VRAM':g?.vram?g.load+'% · '+(g.vram/1024).toFixed(1)+' GiB':'—','RAM':g?.ram?g.ram+' GiB':'—'}).map(([k,v])=>'<div><small>'+k+'</small><strong>'+v+'</strong></div>').join('')
  $('model').textContent=s.model+' · 4 slots × 6,144 · usage confirmed at barriers'
+ if(s.four){
+  $('campaign').hidden=false
+  $('arm').value=s.four
+  $('arm').disabled=running||s.status==='replay'
+  $('advance').hidden=s.status!=='complete'||s.four!=='A'
+  document.title='Agora 004-'+s.four
+  document.querySelector('h1').textContent=s.four==='A'?'Direct generation':'Extended reasoning'
+  $('label').textContent='PROJECT AGORA / 004-'+s.four+' · '+(s.control?'CONTROL':'EXPLORATORY')+(review?' · REVIEW':'')
+  $('slots').textContent=(g?.slots??'—')+' / 4 slots active · '+(s.status==='ready'?(g?.slots===0?'Ready':'Check engine'):'prompt timing in report')
+  const calls=releases.flatMap(x=>x.calls)
+  const overlap=last(releases)?.calls.filter(c=>!c.attempt&&c.last)||[]
+  const span=overlap.length===4?Math.max(0,Math.min(...overlap.map(c=>c.offset+c.last))-Math.max(...overlap.map(c=>c.offset+c.first))):0
+  $('account').textContent='Released · ~'+sum(calls,'reasoning_est')+' reasoning · ~'+sum(calls,'visible_est')+' visible · '+(8000*s.settings.scale-sum(calls,'tokens')-sum(calls,'unknown'))+' left · last four-way '+span.toFixed(1)+'s'
+  if(r?.campaign&&!r.campaign.verified)$('warning').textContent='Unverified run — exclude from contrasts'
+ }
  $('path').textContent=s.path||s.baseline||'Local inference only'
  let key=[end,review,s.status,s.paused,held].join()
  if(stamp!==key){
@@ -114,7 +140,7 @@ function render(){
   $('history').innerHTML=!r&&s.historical.length?'<section><small>001 · historical · original scores</small><div class="row">'+s.historical.filter(x=>x.ballots).map(x=>'<b>'+x.mode+' &nbsp; '+pct(x.accuracy)+' · '+Object.values(x.ballots).filter(Boolean).length+' valid</b>').join(' &nbsp; / &nbsp; ')+'</div></section>':''
   let html=!e?'<section class="hero"><h2>'+(s.settings.verify?'Watch for numerical counterexamples.':'Four scientists. One hidden rule.')+'</h2><p>'+(s.settings.verify?'Blue cards show prompt feedback. Orange checks are for the observer. ':'')+'Watch four private notebooks develop. All theories open together. Discussion follows, then four sealed votes. Press START when ready.</p></section>':''
   if(p===1)html+='<section class="hero"><h2>Disclosure · four preliminary reports</h2><p>Confidence and reported contradictions come from the scientists. Numerical checks use their private evidence.</p></section>'
-  if(r)html+=summary(r)+(r.trio?'<section><h2>Common evaluation · '+(r.trio[0].length===4?'D0 / D1 / D2':'Control')+'</h2>'+table(r.trio[0].length===4?['Metric','D0 · off','D1 · implicit','D2 · explicit']:['Metric','D2'],r.trio)+'</section>':r.paired?'<details><summary>Paired measurements · common cases and responses</summary>'+table(['Metric','Saved','Current'],r.paired)+'</details>':'')
+  if(r)html+=summary(r)+(r.trio?'<section><h2>Common evaluation · '+(r.trio[0].length===4?'D0 / D1 / D2':s.four?'004-'+s.four:'Control')+'</h2>'+table(r.trio[0].length===4?['Metric','D0 · off','D1 · implicit','D2 · explicit']:['Metric',s.four?'004-'+s.four:'D2'],r.trio)+'</section>':r.paired?'<details><summary>Paired measurements · common cases and responses</summary>'+table(['Metric','Saved','Current'],r.paired)+'</details>':'')
   html+='<div id="cards" class="grid '+(p?'four':'')+' '+(p===2?'compact':'')+'"></div>'
   if(p===2)html+='<section><h2>Shared discussion · observer sees direct messages</h2>'+turns.filter(t=>t.stage==='discussion').reverse().map(feed).join('')+'</section>'
   if(releases.length)html+='<details><summary>Execution timeline · first to last streamed content</summary>'+traces(releases)+'</details>'
@@ -137,6 +163,12 @@ function step(){
  pos=i<0?log.length-1:i;deadline=Date.now()+Math.max(350,1000*Number($('delay').value))
  if(pos===log.length-1)playing=false
 }
+async function selectArm(arm){
+ const response=await post("select/"+arm)
+ if(response.ok)location.reload()
+}
+$('arm').onchange=()=>selectArm($('arm').value)
+$('advance').onclick=()=>selectArm('B')
 $('start').onclick=async()=>{if(s.status==='ready'){$('start').disabled=true;await post('start')}else{pos=-1;playing=true;held=false;step()}}
 $('timeline').onclick=e=>{if(e.target.dataset.i!=null){playing=false;pos=Number(e.target.dataset.i)}}
 $('pause').onclick=()=>playing?held=!held:post('pause')
