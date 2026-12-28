@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import runpy
+import threading
 from functools import cache, partial
 from pathlib import Path
 
@@ -39,8 +40,18 @@ def controls(thinking, limit):
     }
 
 
-@cache
+_encoder_lock = threading.Lock()
+
+
 def encoder():
+    # runpy temporarily registers a module. Concurrent first loads race
+    # during dataclass initialization, even with functools.cache.
+    with _encoder_lock:
+        return _load_encoder()
+
+
+@cache
+def _load_encoder():
     # The release's self-contained encoder provides the exact special-token boundaries.
     src = (
         Path(os.environ["LOCALAPPDATA"])

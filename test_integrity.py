@@ -224,8 +224,33 @@ class BasaltAPI(unittest.TestCase):
             basalt.preflight("test", {"type": "object"}, True, 660)
         self.assertIn("response_format", send.call_args_list[0].args[1])
 
+    def test_encoder_first_wave(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from time import sleep
+
+        def load_module(_):
+            sleep(0.02)
+            return {"Qwen4ChatEncoder": object}
+
+        basalt._load_encoder.cache_clear()
+        self.addCleanup(basalt._load_encoder.cache_clear)
+        with (
+            patch("os.environ", {"LOCALAPPDATA": "."}),
+            patch("pathlib.Path.read_bytes", return_value=b"fixture"),
+            patch("basalt.hashlib.sha256") as digest,
+            patch("runpy.run_path", side_effect=load_module) as load,
+            ThreadPoolExecutor(4) as pool,
+        ):
+            digest.return_value.hexdigest.return_value = (
+                "23472038a0a350f80821e792daffb69695a9558bed0c55d731a947b88a193375"
+            )
+            objects = list(pool.map(lambda _: basalt.encoder(), range(4)))
+            self.assertTrue(all(x is objects[0] for x in objects))
+            load.assert_called_once()
+
+    @patch.dict("os.environ", {"LOCALAPPDATA": "."})
     def test_private_encoder_fallback_checks_digest(self):
-        basalt.encoder.cache_clear()
+        basalt._load_encoder.cache_clear()
         with (
             patch("pathlib.Path.read_bytes", side_effect=[PermissionError(), b"modified"]) as read,
             patch("runpy.run_path") as execute,
