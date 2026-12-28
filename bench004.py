@@ -92,14 +92,17 @@ def batch(path, n, thinking, scale, *, backend=None, short=False):
     with ThreadPoolExecutor(n) as pool:
         futures = [pool.submit(worker, i) for i in range(n)]
         while not all(f.done() for f in futures):
-            slots = (
-                len(backend.slots())
-                if backend
-                else sum(s["is_processing"] for s in parallel.get("/slots"))
-            )
+            if backend:
+                active = backend.slots()
+                slots = len(active)
+                decoding = sum(s["state"] == "decoding" for s in active)
+            else:
+                slots = sum(s["is_processing"] for s in parallel.get("/slots"))
+                decoding = None
             samples.append(
                 dict(
                     slots=slots,
+                    decoding=decoding,
                     at=time.monotonic() - start,
                     **parallel.resources(power=True),
                 )

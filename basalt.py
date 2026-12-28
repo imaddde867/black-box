@@ -51,8 +51,13 @@ def encoder():
         / "models"
         / "qwen4_encoding.py"
     )
+    try:
+        source = src.read_bytes()
+    except (PermissionError, FileNotFoundError):
+        src = Path("runs/qwen4_encoding.py")
+        source = src.read_bytes()
     if (
-        hashlib.sha256(src.read_bytes()).hexdigest()
+        hashlib.sha256(source).hexdigest()
         != "23472038a0a350f80821e792daffb69695a9558bed0c55d731a947b88a193375"
     ):
         raise RuntimeError("Unexpected Basalt template encoder")
@@ -137,9 +142,19 @@ def configured(cfg):
     )
 
 
-def validate(official=False):
+def validate(official=False, *, probe=False):
     info = json.loads(SESSION.read_text(encoding="utf-8-sig"))
-    if not configured({"model": MODEL, "build": VERSION, "options": info}):
+    check = info
+    if probe:
+        if (
+            official
+            or info["workers"] != 1
+            or info["kv"] not in ("fp16", "int8")
+            or info["spec"] not in (0, 8)
+        ):
+            raise ValueError("Unexpected tuning session")
+        check = dict(info, kv="int8", spec=0)
+    if not configured({"model": MODEL, "build": VERSION, "options": check}):
         raise ValueError("Unrecognized Basalt installation")
     if os.name == "nt":
         import ctypes

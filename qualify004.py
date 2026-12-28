@@ -30,12 +30,44 @@ def placement():
                 "basalt_ram_experts_bytes",
                 "basalt_kv_cache_capacity_tokens",
                 "basalt_request_slots",
+                "basalt_gpu_expert_slots",
+                "basalt_expert_lookups_total",
+                "basalt_experts_spilled",
+                "basalt_prompt_tokens_total",
+                "basalt_generation_tokens_total",
+                "basalt_prompt_seconds_total",
+                "basalt_decode_seconds_total",
+                "basalt_prefix_cache_hit_tokens_total",
             )
         ):
             name = line.split("{")[0].split()[0]
-            m = re.search(r'part="([a-zA-Z0-9_-]+)"', line)
+            m = re.search(r'(?:tier|part)="([a-zA-Z0-9_-]+)"', line)
             out[name + ("_" + m[1] if m else "")] = float(line.split()[-1])
     return out
+
+
+def pci_sample():
+    """Device-wide instantaneous rates from NVIDIA. Zero is distinct from unavailable."""
+    import ctypes as c
+
+    try:
+        nv = c.CDLL("nvml.dll")
+        if nv.nvmlInit_v2():
+            return {}
+        try:
+            dev = c.c_void_p()
+            if nv.nvmlDeviceGetHandleByIndex_v2(0, c.byref(dev)):
+                return {}
+            sample = {}
+            for i, label in enumerate(("pcie_tx_kbs", "pcie_rx_kbs")):
+                n = c.c_uint()
+                if not nv.nvmlDeviceGetPcieThroughput(dev, i, c.byref(n)):
+                    sample[label] = n.value
+            return sample
+        finally:
+            nv.nvmlShutdown()
+    except (OSError, AttributeError):
+        return {}
 
 
 def smoke(arm, task):
@@ -99,7 +131,7 @@ def sample_host(stop, output):
                     creationflags=subprocess.CREATE_NO_WINDOW,
                 )
             )
-            row.update(epoch=time.time(), **placement())
+            row.update(epoch=time.time(), **placement(), **pci_sample())
             with output.open("a") as f:
                 print(json.dumps(row), file=f)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -128,7 +160,15 @@ def qualify(info, root):
                 for n in (1, 2, 4):
                     if n > width:
                         continue
+                    before = placement()
                     data = batch(candidate, n, thinking, 3, backend=basalt, short=short)
+                    after = placement()
+                    data["placement"] = after
+                    data["delta"] = {
+                        k: v - before[k]
+                        for k, v in after.items()
+                        if "_total" in k and k in before
+                    }
                     rows = data["rows"]
                     peak = max((s["slots"] for s in data["samples"]), default=0)
                     print(
@@ -156,7 +196,21 @@ def qualify(info, root):
                         raise RuntimeError(
                             "Incomplete benchmark generation or invalid mode"
                         )
-                    if not short and (peak < n or (n > 1 and data["overlap"] <= 0)):
+                    if data["delta"].get("basalt_prefix_cache_hit_tokens_total", 0) > 0:
+                        raise RuntimeError("Unexpected shared prefix reuse")
+                    if not short and (
+                        peak < n
+                        or (
+                            n > 1
+                            and (
+                                data["overlap"] <= 0
+                                or max(
+                                    (s["decoding"] for s in data["samples"]), default=0
+                                )
+                                < n
+                            )
+                        )
+                    ):
                         raise RuntimeError("Concurrent decoding not demonstrated")
     if basalt.validate() != info:
         raise RuntimeError("Session changed")
@@ -168,7 +222,10 @@ def qualify(info, root):
 
 
 if __name__ == "__main__":
-    info = basalt.validate()
+    probe = sys.argv[1:] == ["--probe"]
+    if sys.argv[1:] and not probe:
+        raise SystemExit("Use no arguments for qualification or --probe for tuning")
+    info = basalt.validate(probe=probe)
     root = Path("runs") / f"qualification-{time.time_ns()}"
     root.mkdir()
     (root / "session.json").write_text(json.dumps(info))
@@ -178,7 +235,38 @@ if __name__ == "__main__":
     )
     sampler.start()
     try:
-        qualify(info, root)
+        if probe:
+            candidate = next(
+                p.parent
+                for p in sorted(Path("runs").glob("smoke4-A-*/report.md"))
+                if json.loads(p.with_name("config.json").read_text())["truth"]
+                == "x*z+y-1"
+            )
+            for thinking in (False, True):
+                for i in range(3):
+                    data = batch(candidate, 1, thinking, 3, backend=basalt, short=False)
+                    data["placement"] = placement()
+                    with (root / "probe.jsonl").open("a") as f:
+                        print(json.dumps(data), file=f)
+                    r = data["rows"][0]
+                    print(
+                        root,
+                        thinking,
+                        i,
+                        round(data["tps"], 1),
+                        r["finish"],
+                        r["mode_verified"],
+                        r["valid"],
+                        flush=True,
+                    )
+                    if (
+                        not r["mode_verified"]
+                        or r["finish"] != "stop"
+                        or not r["json_fields"]
+                    ):
+                        raise RuntimeError("Probe failed")
+        else:
+            qualify(info, root)
     finally:
         stop.set()
         sampler.join(15)

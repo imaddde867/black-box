@@ -1,7 +1,7 @@
 # Windows PowerShell 5.1+ or PowerShell 7. Run from a normal user terminal.
 [CmdletBinding()]
 param(
-    [ValidateSet('Qwen4','Qwen3','Install','Stop','Replay','Check','Staged')]
+    [ValidateSet('Qwen4','Qwen3','Install','Stop','Replay','Check','Staged','Sweep','Connect')]
     [string]$Action='Qwen4',
     [ValidateSet('A','B','C','D')][string]$Arm,
     [string]$Replay='latest',
@@ -71,6 +71,32 @@ function Stop-AgoraLlama {
     for ($i=0;$i -lt 40 -and (Test-AgoraPort 18462);$i++){ Start-Sleep -Seconds 1 }
     if(Test-AgoraPort 18462){throw 'llama.cpp is still loaded'}
 }
+function Connect-AgoraLocal {
+    # Run as the Windows owner of Ubuntu. No elevated shell, ACL or registry changes.
+    & wsl.exe -d Ubuntu-24.04 -e true
+    Assert-AgoraExit 'Ubuntu-24.04 access under this Windows account'
+    Write-Host 'Ubuntu-24.04 accessible.'
+    $encoder=Join-Path $folder 'serve\models\qwen4_encoding.py'
+    if ((Get-FileHash -LiteralPath $encoder).Hash -ne '23472038a0a350f80821e792daffb69695a9558bed0c55d731a947b88a193375'){throw 'Unexpected Basalt encoder'}
+    $copy=Join-Path $root 'runs\qwen4_encoding.py'
+    if (!(Test-Path -LiteralPath $copy)){Copy-Item -LiteralPath $encoder -Destination $copy}
+    if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $encoder).Hash){throw 'Different local encoder copy'}
+    if (!(Test-Path -LiteralPath $weight)){
+        $part="$weight.part"
+        if (Get-Process -Name curl -ErrorAction SilentlyContinue){throw 'A curl transfer is running. Wait for it to finish before retrying Connect.'}
+        $valid=(Test-Path -LiteralPath $part) -and ((Get-FileHash -LiteralPath $part).Hash -eq $checksum)
+        if (!$valid){
+            $present=if(Test-Path -LiteralPath $part){(Get-Item -LiteralPath $part).Length}else{0}
+            if (([IO.DriveInfo]::new([IO.Path]::GetPathRoot($homeDir))).AvailableFreeSpace + $present -lt 36GB){throw 'Insufficient space to resume'}
+            Write-Host "Resuming from $present bytes."
+            & curl.exe -fL -C - --proto '=https' --proto-redir '=https' --retry 20 --retry-all-errors --retry-delay 10 --connect-timeout 30 --speed-limit 1024 --speed-time 90 -o $part "https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt/resolve/main/$pack"
+            Assert-AgoraExit 'Transfer interrupted. Retry Connect to resume'
+            if ((Get-FileHash -LiteralPath $part).Hash -ne $checksum){throw 'Partial file did not match pack digest. Preserved for inspection.'}
+        }
+        Move-Item -LiteralPath $part -Destination $weight
+    }
+    Write-Host 'Checking archive, binary and model before switching. Controls only.'
+}
 function Install-AgoraBasalt {
     foreach ($tool in 'nvidia-smi','uv','curl.exe','python'){Get-Command $tool -ErrorAction Stop | Out-Null}
     $card=& nvidia-smi --query-gpu=name,compute_cap,memory.total,driver_version --format=csv,noheader -i 0
@@ -122,9 +148,10 @@ function Install-AgoraBasalt {
         $script:exeSha=(Get-FileHash $exe).Hash
     } finally {Pop-Location}
 }
-function Start-AgoraBasalt([int]$Width,[int]$Reserve){
+function Start-AgoraBasalt([int]$Width,[int]$Reserve,[string]$Kv='int8',[int]$Spec=0){
     if ((Test-AgoraPort 18464) -or (Test-AgoraPort 18462) -or (Test-AgoraPort 18461)){throw 'Another runtime is active'}
-    $entry=@{model=$weight;alias='agora-qwen4-nvfp4';gpu=0;kv='int8';'max-context'=8192;'max-running'=$Width;'ple-io'='direct';spec=0;'answer-room'=256;'reasoning-wrap-up'='bare';'prompt-cache'=0;'conversation-cache-mib'=0;'vram-reserve-mib'=$Reserve}
+    $entry=@{model=$weight;alias='agora-qwen4-nvfp4';gpu=0;kv=$Kv;'max-context'=8192;'max-running'=$Width;'ple-io'='direct';spec=$Spec;'answer-room'=256;'reasoning-wrap-up'='bare';'prompt-cache'=0;'conversation-cache-mib'=0;'vram-reserve-mib'=$Reserve}
+    if ($Spec -gt 1){$entry['drafter']='dflash2'}
     $cfg=@{version=2;models=@($entry);server=@{host='127.0.0.1';port=18464}}
     $file=Join-Path $root 'runs\basalt-config.json'
     [IO.File]::WriteAllText($file,($cfg|ConvertTo-Json -Depth 6),$utf8)
@@ -141,7 +168,7 @@ function Start-AgoraBasalt([int]$Width,[int]$Reserve){
             try {$health=Invoke-RestMethod 'http://127.0.0.1:18464/health' -TimeoutSec 4} catch {$health=$null}
         } until ($health.loaded)
         $props=Invoke-RestMethod 'http://127.0.0.1:18464/props' -TimeoutSec 10
-        $session=@{pid=$proc.Id;started=$stamp;version=$version;workers=$Width;sha256=$checksum;context=8192;kv='int8';spec=0;answer_room=256;wrap='bare';reserve=$Reserve;archive=$archiveSha;binary=$exeSha;load_seconds=$timer.Elapsed.TotalSeconds;granted=$props.total_slots}
+        $session=@{pid=$proc.Id;started=$stamp;version=$version;workers=$Width;sha256=$checksum;context=8192;kv=$Kv;spec=$Spec;answer_room=256;wrap='bare';reserve=$Reserve;archive=$archiveSha;binary=$exeSha;load_seconds=$timer.Elapsed.TotalSeconds;granted=$props.total_slots}
         [IO.File]::WriteAllText((Join-Path $root 'runs\basalt-session.json'),($session|ConvertTo-Json),$utf8)
         Write-Host "Loaded in $([int]$timer.Elapsed.TotalSeconds)s. Granted $($props.total_slots) slots."
         if ($props.total_slots -lt $Width){throw 'Fewer slots granted than requested'}
@@ -174,7 +201,8 @@ try {
     } else {
         if (!$Arm){$Arm='C'}
         if ($Arm -notin 'C','D'){throw 'Use C or D with Qwen4'}
-        if ($Action -eq 'Staged'){
+        if ($Action -eq 'Connect'){Connect-AgoraLocal}
+        if ($Action -in 'Staged','Sweep','Connect'){
             $script:archiveSha=(Get-FileHash ($folder+'.zip')).Hash
             $script:exeSha=(Get-FileHash $exe).Hash
             if ($script:archiveSha -ne '9858B53058CB57808CB44B49049CC90360767DEE3EFE430ECEEEFA06FDB1DB65' -or
@@ -185,6 +213,22 @@ try {
         Stop-AgoraObserver
         Stop-AgoraLlama
         Stop-AgoraBasalt
+        if ($Action -eq 'Sweep'){
+            # Single-user tuning only. Never grants an official session proof.
+            foreach ($trial in @(@(700,'int8',0),@(1200,'int8',0),@(700,'fp16',0),@(700,'int8',8))){
+                try {
+                    Write-Host "Single worker, reserve/KV/spec: $trial"
+                    Start-AgoraBasalt 1 $trial[0] $trial[1] $trial[2]
+                    & python qualify004.py --probe
+                    Assert-AgoraExit 'Control probe'
+                } catch {
+                    Write-Warning $_
+                } finally {
+                    Stop-AgoraBasalt
+                }
+            }
+            return
+        }
         $passed=$false
         foreach ($width in 4,2,1){
             if($width -gt $MaxWorkers){continue}

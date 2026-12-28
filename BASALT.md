@@ -17,6 +17,12 @@ Use a normal PowerShell terminal in the project directory. Keep other GPU client
 
 The optional `Sync-Agora4.ps1` is specifically for the original Experiment 003 working checkout. Run only after publication. It fetches refs, requires exact normalized blob matches and no staged changes, attaches the published branch, fast-forwards main and creates an annotated agora-003 at the PR #2 merge if absent. It never replaces a tag or checks out files over edits.
 
+## Windows accounts and access
+
+If the desktop sandbox has its own Windows login, start the engines from a normal terminal belonging to the owner of the existing Ubuntu-24.04 distribution. After the Windows installation is present and any older transfer has exited, run `.\Agora4.ps1 Connect C`. The command checks Ubuntu, stages a digest-checked copy of the release encoder under ignored runs/, resumes a direct curl .part file if needed, verifies the pack and enters the same qualification path as Staged. It leaves Hub cache files untouched. An in-progress download must finish or exit before Connect. The server and observer remain on loopback. The other account can inspect service responses without general access to the owner's profile or Ubuntu shell. Run Stop and Qwen3 from the same owner terminal. No shared login, firewall change or distribution re-registration is required.
+
+For optional single-worker tuning after a Qwen3 interaction control is available, use `.\Agora4.ps1 Sweep`. It tests two reserves, FP16 versus INT8 KV and DFlash 2 at window eight. Probe results cannot unlock an official run.
+
 ## Software and storage
 
 * [Stable native Windows v0.11.0](https://github.com/jesdga95/basalt/releases/tag/v0.11.0), source 14a54d7236. Archive SHA-256 `9858b53058cb57808cb44b49049cc90360767dee3efe430eceeefa06fdb1db65`, executable `f9607dbf2e8f905bdaba8405bfe109c1b00009e17519738dc77a17f850c22fb6`. The installer verifies the release digest and runs frozen uv sync and doctor. The Windows text checks passed on RTX 5060 Ti SM 12.0, driver 621.47, CUDA toolkit 13.3 and cuBLAS 13.6. FFmpeg is optional for text.

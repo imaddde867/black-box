@@ -224,5 +224,16 @@ class BasaltAPI(unittest.TestCase):
             basalt.preflight("test", {"type": "object"}, True, 660)
         self.assertIn("response_format", send.call_args_list[0].args[1])
 
+    def test_private_encoder_fallback_checks_digest(self):
+        basalt.encoder.cache_clear()
+        with (
+            patch("pathlib.Path.read_bytes", side_effect=[PermissionError(), b"modified"]) as read,
+            patch("runpy.run_path") as execute,
+            self.assertRaisesRegex(RuntimeError, "Unexpected Basalt template"),
+        ):
+            basalt.encoder()
+        self.assertEqual(read.call_count, 2)
+        execute.assert_not_called()
+
     def test_unverified_session(self):
         self.assertFalse(basalt.configured({"model": "other"}))
