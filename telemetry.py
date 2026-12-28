@@ -31,7 +31,7 @@ def timeline(events):
         "",
         "Seconds from launch. First and last are streamed content arrivals. Wait runs from final completion to release. PP and decode are overlapping server seconds. Context includes output.",
         "",
-        "|Wave|Agent.try|Start|First|Last|End|Span|TTFT|PP|Decode|tok/s|Context / 6144|Wait|Outcome|",
+        "|Wave|Agent.try|Start|First|Last|End|Span|TTFT|PP|Decode|tok/s|Context tokens|Wait|Outcome|",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for e in events:

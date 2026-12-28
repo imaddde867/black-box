@@ -15,6 +15,7 @@ from itertools import pairwise
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import basalt
 import parallel
 import runtime
 from audit_prompts import audit
@@ -58,7 +59,11 @@ def emit(kind, **data):
                     from factorial import diagnostics
 
                     current["comparison"][-1]["label"] = "004-" + state["four"]
-                    current["campaign"] = diagnostics(events, current)
+                    current["campaign"] = diagnostics(
+                        events,
+                        current,
+                        json.loads((folder / "config.json").read_text()),
+                    )
                     samples = state.get("samples", [])
                     current["gpu_samples"] = samples.copy()
                     if samples and all("watts" in v for v in samples):
@@ -121,6 +126,8 @@ def stream(who, text, tokens, speed=0):
 
 
 def validate_server():
+    if state.get("four") in ("C", "D"):
+        return basalt.validate(official=not args.control)
     props = parallel.get("/props")
     if (
         props.get("model_ftype") != "Q6_K"
@@ -140,8 +147,14 @@ def monitor():
         try:
             sample = parallel.resources(power=bool(state.get("four")))
             if state.get("four"):
-                slots = parallel.get("/slots")
-                sample["slots"] = sum(x["is_processing"] for x in slots)
+                if state["four"] in ("C", "D"):
+                    slots = basalt.slots()
+                    sample["slots"] = len(slots)
+                    sample["decode_tps"] = sum(x.get("tok_s") or 0 for x in slots)
+                else:
+                    sample["slots"] = sum(
+                        x["is_processing"] for x in parallel.get("/slots")
+                    )
             with lock:
                 state["gpu"] = sample
                 if state["status"] == "running":
@@ -263,11 +276,12 @@ def run():
         )
         folder.mkdir(parents=True)
         state["path"] = str(folder)
+        q4 = args.four in ("C", "D")
         config = {
             **({"four": args.four, "reserve": 256} if args.four else {}),
             "settings": asdict(cfg),
-            "model": parallel.MODEL,
-            "options": parallel.OPTIONS,
+            "model": basalt.MODEL if q4 else parallel.MODEL,
+            "options": session if q4 else parallel.OPTIONS,
             "sampling": runtime.SAMPLING,
             "plan": PLAN,
             "source": old["source"],
@@ -287,7 +301,7 @@ def run():
                 creationflags=subprocess.CREATE_NO_WINDOW,
             ).strip(),
             "peer": args.compare,
-            "build": parallel.get("/props").get("build_info"),
+            "build": basalt.VERSION if q4 else parallel.get("/props").get("build_info"),
             "gpu": state["gpu"],
         }
         (folder / "config.json").write_text(json.dumps(config, indent=2))
@@ -297,14 +311,16 @@ def run():
         if args.four:
             from factorial import engine
 
-            thinking = args.four == "B"
+            thinking = args.four in ("B", "D")
 
             def activity(who, phase):
                 with lock:
                     state["live"][who]["phase"] = phase
 
             options = {
-                "infer": engine(thinking),
+                "infer": basalt.engine(thinking) if q4 else engine(thinking),
+                "backend": basalt if q4 else None,
+                "workers": session["workers"] if q4 else 4,
                 "thinking": thinking,
                 "activity": activity,
             }
@@ -385,7 +401,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if (
                 args.four
-                and self.path in ("/select/A", "/select/B")
+                and self.path
+                in (
+                    ("/select/C", "/select/D")
+                    if args.four in ("C", "D")
+                    else ("/select/A", "/select/B")
+                )
                 and state["status"] in ("ready", "complete", "error")
             ):
                 if state["status"] != "ready":
@@ -405,7 +426,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/start" and state["status"] == "ready":
                 if args.four:
                     try:
-                        validate_server()
+                        checked = validate_server()
+                        if checked != session:
+                            raise RuntimeError("Engine changed. Restart observer.")
                     except (OSError, ValueError, RuntimeError) as exc:
                         state["error"] = str(exc)
                         return self.send_error(409)
@@ -426,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--four", choices=list("AB"))
+    parser.add_argument("--four", choices=list("ABCD"))
     parser.add_argument("--pilot-scale", type=int, choices=[3, 4], default=3)
     parser.add_argument("--replay")
     parser.add_argument("--control", choices=["linear", "interaction"])
@@ -488,7 +511,16 @@ if __name__ == "__main__":
         config = json.loads((folder / "config.json").read_text())
         events.extend(load(folder))
         if config.get("four"):
+            if events and events[-1]["kind"] == "result":
+                from factorial import diagnostics
+
+                saved_result = events[-1]["result"]
+                saved_result.setdefault("campaign", {}).update(
+                    diagnostics(events, saved_result, config)
+                )
             state["four"] = config["four"]
+            if config["four"] in ("C", "D"):
+                state["workers"] = config["options"]["workers"]
         state.update(
             status="replay",
             path=str(folder),
@@ -543,9 +575,20 @@ if __name__ == "__main__":
         peer = baseline[-1]["result"] if baseline else None
         if peer and peer["truth"] != truth:
             raise ValueError("Different tasks")
-        size = parallel.boot()
-        if args.four:
-            validate_server()
+        session = None
+        if args.four in ("C", "D"):
+            session = validate_server()
+            size = basalt.CTX
+            state["workers"] = session["workers"]
+        else:
+            import socket
+
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", 18464)) == 0:
+                    parser.error("Stop Basalt before starting llama.cpp")
+            size = parallel.boot()
+            if args.four:
+                validate_server()
         if baseline and cfg.verify and cfg.arm == "D":
             saved = json.loads((Path(args.compare) / "config.json").read_text())
             expected = {
@@ -585,7 +628,7 @@ if __name__ == "__main__":
             state["baseline"] = Path(args.compare).name
         state.update(
             settings=asdict(cfg),
-            model=parallel.MODEL,
+            model=basalt.MODEL if session else parallel.MODEL,
             control=args.control,
             historical=[r for r in old["scores"] if "ballots" in r],
         )

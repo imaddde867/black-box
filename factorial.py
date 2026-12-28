@@ -50,18 +50,161 @@ def engine(thinking):
     )
 
 
-def diagnostics(events, result):
+def audit(events, result, config):
+    """Reconstruct eligibility from releases. Never trust a saved summary flag."""
+    from dataclasses import asdict
+
+    from lab import NAMES, SEED, TIE
+    from protocol import PLAN, Settings
+
+    cfg = config or {}
+    arm = cfg.get("four")
+    expected = asdict(Settings(verify="explicit", scale=3))
+    start = events[0] if events else {}
+    releases = [e for e in events if e["kind"] == "release"]
+    calls = [c for e in releases for c in e["calls"]]
+    configured = (
+        arm in ("A", "B", "C", "D")
+        and start.get("settings") == expected == cfg.get("settings")
+        and cfg.get("seed") == SEED
+        and cfg.get("tie_seed") == TIE
+        and cfg.get("reserve") == 256
+        and cfg.get("sampling") == runtime.SAMPLING
+        and list(map(tuple, cfg.get("plan", []))) == PLAN
+    )
+    if arm in ("A", "B"):
+        configured &= (
+            cfg.get("model") == runtime.MODEL
+            and cfg.get("build") == "b11721-ff5a23376"
+            and cfg.get("options") == parallel.OPTIONS
+        )
+    elif arm in ("C", "D"):
+        import basalt
+
+        configured &= basalt.configured(cfg)
+    protocol_ok = (
+        len(releases) == 7
+        and [e["kind"] for e in events if e["kind"] != "result"]
+        == ["start"] + ["begin", "release"] * 7
+        and len(start.get("seeds", [])) == 8
+        and [e.get("wave") for e in events if e["kind"] == "begin"] == list(range(7))
+        and len(result.get("queries", [])) <= 24
+    )
+    accounting = bool(calls) and not result.get("unknown_bound", 1)
+    mode = bool(calls)
+    unresolved = recovered = invalid = abstain = 0
+    failed = sum(
+        bool(c.get("unknown")) or c.get("finish") not in ("stop", "length")
+        for c in calls
+    )
+    for i, (release, (stage, tests, limit)) in enumerate(zip(releases, PLAN)):
+        turns = release["turns"]
+        batch = release["calls"]
+        protocol_ok &= (
+            release.get("wave") == i
+            and release.get("stage") == stage
+            and [t["who"] for t in turns] == NAMES
+            and all(c.get("who") in NAMES for c in batch)
+        )
+        for t in turns:
+            if t["who"] not in NAMES:
+                continue
+            attempts = [c for c in batch if c.get("who") == t["who"]]
+            protocol_ok &= (
+                1 <= len(attempts) <= 2
+                and t.get("wave") == i
+                and t.get("stage") == stage
+                and len(t.get("rows", [])) <= tests
+                and t.get("status") in ("valid", "abstain", "invalid")
+            )
+            remaining = limit * 3
+            for j, c in enumerate(attempts):
+                cap = 660 if stage == "vote" and not j else remaining
+                configured &= (
+                    c.get("seed")
+                    == SEED + 100 * (i + 1) + NAMES.index(t["who"]) * 2 + j
+                )
+                protocol_ok &= (
+                    c.get("attempt") == j
+                    and c.get("wave") == i
+                    and c.get("stage") == stage
+                    and (j == 0 or bool(attempts[j - 1].get("error")))
+                )
+                tokens = c.get("tokens", 0)
+                accounting &= (
+                    remaining >= 96
+                    and c.get("limit") == cap
+                    and 0 < tokens <= cap
+                    and c.get("inputs", 0) > 0
+                    and c.get("inputs") == c.get("preflight")
+                    and c.get("inputs", 0) + cap
+                    <= (8192 if arm in ("C", "D") else 6144)
+                )
+                remaining -= tokens
+                count = c.get("reasoning")
+                mode &= c.get("mode_verified") is True and (
+                    c.get("reasoning_est", 0) > 0
+                ) == (arm in ("B", "D"))
+                if count is not None:
+                    mode &= (count > 0) == (arm in ("B", "D"))
+                    accounting &= 0 <= count <= tokens
+                elif arm in ("C", "D"):
+                    accounting = False
+            accounting &= t.get("tokens") == sum(
+                c.get("tokens", 0) for c in attempts
+            ) and t.get("inputs") == sum(c.get("inputs", 0) for c in attempts)
+            if not attempts or attempts[-1].get("finish") != "stop":
+                unresolved += 1
+            else:
+                rejected = bool(attempts[-1].get("error"))
+                protocol_ok &= rejected == (t["status"] == "invalid")
+                recovered += int(len(attempts) == 2 and not rejected)
+            if stage == "vote":
+                invalid += int(t["status"] == "invalid")
+                abstain += int(t["status"] == "abstain")
+    accounting &= result.get("generated") == sum(
+        c.get("tokens", 0) for c in calls
+    ) and result.get("inputs") == sum(c.get("inputs", 0) for c in calls)
+    complete = (
+        bool(calls)
+        and not unresolved
+        and not failed
+        and len(releases) == 7
+        and all(len(e["turns"]) == 4 for e in releases)
+    )
+    eligible = bool(configured and protocol_ok and mode and accounting and complete)
+    return {
+        "configuration_verified": configured,
+        "mode_verified": mode,
+        "accounting_verified": accounting,
+        "successful_requests": sum(c.get("finish") == "stop" for c in calls),
+        "requests_complete": complete,
+        "infrastructure_failures": failed,
+        "unresolved_requests": unresolved,
+        "recovered_retries": recovered,
+        "parser_rejections": sum(
+            c.get("finish") == "stop"
+            and c.get("mode_verified") is True
+            and bool(c.get("error"))
+            for c in calls
+        ),
+        "invalid_ballots": invalid,
+        "explicit_abstentions": abstain,
+        "protocol_complete": protocol_ok,
+        "eligible": eligible,
+        "verified": eligible,
+        "scorable": eligible and result.get("accuracy") is not None,
+    }
+
+
+def diagnostics(events, result, config=None):
     releases = [e for e in events if e["kind"] == "release"]
     calls = [c for e in releases for c in e["calls"]]
     seconds = result["inference"]
     tokens = result["generated"]
     accuracy = result["accuracy"]
-    ok = all(c.get("mode_verified") and c["inputs"] == c["preflight"] for c in calls)
     return {
-        "verified": len(releases) == 7
-        and len(calls) >= 28
-        and ok
-        and not result["unknown_bound"],
+        **audit(events, result, config),
         "reasoning_est": sum(c.get("reasoning_est", 0) for c in calls),
         "visible_est": sum(c.get("visible_est", 0) for c in calls),
         "reasoning_reported": sum(c["reasoning"] for c in calls)
@@ -132,16 +275,24 @@ if __name__ == "__main__":
 
     results = {}
     configs = []
+    schedules = {}
     for path in map(Path, sys.argv[1:]):
         config = json.loads((path / "config.json").read_text())
         arm = config["four"]
-        r = load(path)[-1]["result"]
+        if arm in ("C", "D"):
+            schedule = tuple(
+                config["options"].get(k) for k in ("workers", "reserve", "granted")
+            )
+            if schedules.setdefault("basalt", schedule) != schedule:
+                raise ValueError("Different Basalt scheduling or placement")
+        events = load(path)
+        r = events[-1]["result"]
         signature = [
             config[k] for k in ("settings", "seed", "tie_seed", "plan", "sampling")
         ]
         if (
             arm in results
-            or not r["campaign"]["verified"]
+            or not audit(events, r, config)["eligible"]
             or (configs and configs[0] != signature)
             or not path.name.startswith("exp4-" + arm + "-")
         ):

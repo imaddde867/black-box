@@ -66,6 +66,10 @@ def boot():
     raise RuntimeError("Local model unavailable. See engine.log")
 
 
+def response_format(schema):
+    return {"type": "json_schema", "json_schema": {"name": "turn", "schema": schema}}
+
+
 def generate(
     prompt,
     limit,
@@ -77,6 +81,7 @@ def generate(
     model=MODEL,
     timeout=180,
     thinking=None,
+    basalt_controls=None,
 ):
     data = dict(
         model=model,
@@ -95,10 +100,11 @@ def generate(
         data["reasoning_budget_tokens"] = max(1, limit - 256) if thinking else 0
         data["cache_prompt"] = False
     if schema:
-        data["response_format"] = {
-            "type": "json_schema",
-            "json_schema": {"name": "turn", "schema": schema},
-        }
+        data["response_format"] = response_format(schema)
+    if basalt_controls:
+        for field in ("chat_template_kwargs", "timings_per_token", "cache_prompt"):
+            data.pop(field, None)
+        data.update(basalt_controls(thinking, limit))
     request = Request(
         endpoint + "/v1/chat/completions",
         json.dumps(data).encode(),
@@ -110,11 +116,19 @@ def generate(
     hidden = ""
     reasoning_start = visible_start = None
     usage = timings = finish = None
+    done = False
     with http.open(request, timeout=timeout) as stream:
         for line in stream:
-            if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
+            if line.strip() == b"data: [DONE]":
+                done = True
+                break
+            if not line.startswith(b"data: "):
                 continue
             obj = json.loads(line[6:])
+            if obj.get("error") or (basalt_controls and obj.get("model") != model):
+                raise RuntimeError("Generation failed or unexpected model")
+            if basalt_controls and obj.get("prompt_progress") and not first:
+                callback("", {"phase": "Processing prompt"})
             usage = obj.get("usage") or usage
             timings = obj.get("timings") or timings
             for choice in obj.get("choices", []):
@@ -143,6 +157,13 @@ def generate(
                     callback(answer)
                 else:
                     callback(answer, timings or {})
+    if basalt_controls and (
+        not done
+        or not usage
+        or usage.get("total_tokens")
+        != usage["prompt_tokens"] + usage["completion_tokens"]
+    ):
+        raise RuntimeError("Incomplete Basalt stream or usage")
     if not usage or not 0 < usage["completion_tokens"] <= limit:
         raise RuntimeError("Unverified token count. Stopping to protect budget.")
     extra = {}
@@ -160,8 +181,17 @@ def generate(
                 return len(json.load(res)["tokens"])
 
         details = usage.get("completion_tokens_details") or {}
+        if basalt_controls:
+            n = details.get("reasoning_tokens")
+            if (
+                type(n) != int
+                or not 0 <= n <= usage["completion_tokens"]
+                or (n > 0) != bool(hidden)
+            ):
+                raise RuntimeError("Unverified Basalt reasoning accounting")
         extra = {
             "reasoning": details.get("reasoning_tokens"),
+            "wrap_up": details.get("reasoning_wrap_up"),
             "reasoning_est": count(hidden),
             "visible_est": count(answer),
             "mode_verified": bool(hidden) == thinking,

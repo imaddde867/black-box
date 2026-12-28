@@ -77,11 +77,15 @@ class Campaign(unittest.TestCase):
         for path in Path("runs").glob("smoke4-*/report.md"):
             events = studio.load(path.parent)
             result = events[-1]["result"]
-            metrics = factorial.diagnostics(events, result)
+            metrics = factorial.diagnostics(
+                events, result, json.loads((path.parent / "config.json").read_text())
+            )
             self.assertEqual(len(metrics["waves"]), 7)
             self.assertNotIn("reasoning_content", json.dumps(events))
             if "campaign" in result:
                 for k, v in metrics.items():
+                    if k not in result["campaign"]:
+                        continue
                     self.assertEqual(v, result["campaign"][k])
 
     def test_overflow(self):

@@ -43,7 +43,7 @@ footer{padding:.8em 0}#warning{color:#ffbd8b}.locked{display:grid;place-items:ce
 <option value="D" disabled>004-D · Qwen4-35B-A3B · Thinking · unavailable</option>
 </select><span id="slots" class="mint"></span></div>
 <span id="account" class="mono"></span></div>
-<small>Qwen3 · llama.cpp · Q6_K · ~9.6 GiB VRAM observed · 6,144 per slot &nbsp; / &nbsp; Qwen4 · Basalt · NVFP4 · 32 GiB file · RAM tier required · unvalidated</small>
+<small id="hardware">Qwen3 · llama.cpp · Q6_K · ~9.6 GiB VRAM observed · 6,144 per slot &nbsp; / &nbsp; Qwen4 · Basalt · NVFP4 · 32 GiB file · RAM tier required · unvalidated</small>
 <button id="advance" hidden>Prepare next configuration</button></section>
 <nav id="phases"></nav><div class="metrics" id="metrics"></div><div class="between" id="timeline"></div>
 <p id="warning"></p><div id="body"></div><div id="history"></div><footer class="between muted mono"><span id="model"></span><span id="path"></span></footer>
@@ -79,7 +79,7 @@ function card(a,turns,e,live,phaseNo,final){
  const own=turns.filter(t=>t.who===a),p=own.find(t=>t.stage==='proposal'),t=last(own),l=live[a]
  const f=last(own.filter(t=>t.formula)),spent=sum(own,'tokens')+(l?.tokens||0),rows=own.flatMap(t=>t.rows),max=2000*s.settings.scale
  const locked=phaseNo===3&&!final,active=l&&!l.done,shown=phaseNo===1?p:t
- const status=s.four&&active?(l.phase==='Reasoning'?'Reasoning · '+l.tokens+' generated':l.phase||'Waiting for inference'):locked?(active?'Preparing':'Sealed'):active?'Generating':l?.done?'At barrier':final?'Revealed':shown?.status==='invalid'?'Failed':shown?'Complete':'Waiting'
+ const status=s.four&&active?(l.phase==='Reasoning'?(l.tokens?'Reasoning · '+l.tokens+' generated':'Reasoning'):l.phase||'Waiting for inference'):locked?(active?'Preparing':'Sealed'):active?'Generating':l?.done?'At barrier':final?'Revealed':shown?.status==='invalid'?'Failed':shown?'Complete':'Waiting'
  const draft=l?.text?.match(/"note"\s*:\s*"((?:[^"\\]|\\.)*)/)?.[1],formula=l?.text?.match(/"formula"\s*:\s*"([^"]*)/)?.[1]
  let speed=l?.speed?l.speed+' t/s':t&&t.seconds?(t.tokens/t.seconds).toFixed(1)+' t/s':'—'
  let text='<div class="formula">'+E(formula||(phaseNo===1||final?shown?.formula||shown?.status:f?.formula)||'No hypothesis yet')+'</div>'
@@ -120,17 +120,29 @@ function render(){
  $('model').textContent=s.model+' · 4 slots × 6,144 · usage confirmed at barriers'
  if(s.four){
   $('campaign').hidden=false
+  const q4=['C','D'].includes(s.four),workers=s.workers||4
+  for(const opt of $('arm').options){
+   opt.disabled=['C','D'].includes(opt.value)!==q4
+   opt.textContent=opt.textContent.split(' · unavailable')[0].split(' · switch runtime')[0]+(opt.disabled?' · switch runtime':'')
+  }
+  $('hardware').textContent=(q4?'Basalt 0.11.0 · NVFP4 · 8,192 context · INT8 KV':'llama.cpp · Q6_K · 6,144 context · Q8_0 KV')+' · 4 logical agents · '+workers+' workers'+(g?.available?' · '+g.available+' GiB RAM free':'')+(g?.decode_tps?' · '+g.decode_tps.toFixed(1)+' tok/s':'')
+  $('model').textContent=s.model+' · '+workers+' workers · usage confirmed at barriers'
   $('arm').value=s.four
   $('arm').disabled=running||s.status==='replay'
-  $('advance').hidden=s.status!=='complete'||s.four!=='A'
+  $('advance').hidden=s.status!=='complete'||!['A','C'].includes(s.four)
   document.title='Agora 004-'+s.four
-  document.querySelector('h1').textContent=s.four==='A'?'Direct generation':'Extended reasoning'
+  document.querySelector('h1').textContent=['A','C'].includes(s.four)?'Direct generation':'Extended reasoning'
   $('label').textContent='PROJECT AGORA / 004-'+s.four+' · '+(s.control?'CONTROL':'EXPLORATORY')+(review?' · REVIEW':'')
-  $('slots').textContent=(g?.slots??'—')+' / 4 slots active · '+(s.status==='ready'?(g?.slots===0?'Ready':'Check engine'):'prompt timing in report')
+  $('slots').textContent=(g?.slots??'—')+' / '+workers+' slots active · '+(s.status==='ready'?(g?.slots===0?'Ready':'Check engine'):'prompt timing in report')
   const calls=releases.flatMap(x=>x.calls)
   const overlap=last(releases)?.calls.filter(c=>!c.attempt&&c.last)||[]
   const span=overlap.length===4?Math.max(0,Math.min(...overlap.map(c=>c.offset+c.last))-Math.max(...overlap.map(c=>c.offset+c.first))):0
-  $('account').textContent='Released · ~'+sum(calls,'reasoning_est')+' reasoning · ~'+sum(calls,'visible_est')+' visible · '+(8000*s.settings.scale-sum(calls,'tokens')-sum(calls,'unknown'))+' left · last four-way '+span.toFixed(1)+'s'
+  const reasoning=calls.length&&calls.every(x=>Number.isInteger(x.reasoning))?sum(calls,'reasoning'):'~'+sum(calls,'reasoning_est')
+  $('account').textContent='Released · '+reasoning+' reasoning · ~'+sum(calls,'visible_est')+' visible · '+(8000*s.settings.scale-sum(calls,'tokens')-sum(calls,'unknown'))+' left · last four-way '+span.toFixed(1)+'s'
+  if(r?.campaign){
+   const c=r.campaign
+   $('account').textContent+=' · '+(c.eligible?'Eligible':c.eligible===false?'Excluded':'Legacy audit')+' · '+c.truncated+' truncated · '+(c.parser_rejections??'—')+' rejected · '+(c.recovered_retries??'—')+' recovered · '+(c.invalid_ballots??'-')+' invalid ballots · '+(c.explicit_abstentions??'-')+' abstained'
+  }
   if(r?.campaign&&!r.campaign.verified)$('warning').textContent='Unverified run — exclude from contrasts'
  }
  $('path').textContent=s.path||s.baseline||'Local inference only'
@@ -168,7 +180,7 @@ async function selectArm(arm){
  if(response.ok)location.reload()
 }
 $('arm').onchange=()=>selectArm($('arm').value)
-$('advance').onclick=()=>selectArm('B')
+$('advance').onclick=()=>selectArm(s.four==='C'?'D':'B')
 $('start').onclick=async()=>{if(s.status==='ready'){$('start').disabled=true;await post('start')}else{pos=-1;playing=true;held=false;step()}}
 $('timeline').onclick=e=>{if(e.target.dataset.i!=null){playing=false;pos=Number(e.target.dataset.i)}}
 $('pause').onclick=()=>playing?held=!held:post('pause')

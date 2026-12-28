@@ -1,4 +1,4 @@
-"""Replay only a linear control's vote prompts. No official generation."""
+"""Replay approved control histories only. No official generation."""
 
 import json
 import sys
@@ -10,16 +10,22 @@ from threading import Barrier
 import parallel
 from factorial import engine
 from lab import NAMES
-from mathbox import CONTROL
+from mathbox import CONTROL, INITIAL, SECRET, key, predict
 from protocol import Settings, parse, prompt
 from studio import load
 
 
-def batch(path, n, thinking, scale):
+def batch(path, n, thinking, scale, *, backend=None, short=False):
     config = json.loads((path / "config.json").read_text())
-    if not path.name.startswith("smoke4-") or config["truth"] != CONTROL:
-        raise ValueError("Expected linear control")
+    if (
+        not path.name.startswith("smoke4-")
+        or config["truth"] not in (CONTROL, "x*z+y-1")
+        or key(config["truth"]) == key(SECRET)
+    ):
+        raise ValueError("Expected a known control")
     events = load(path)
+    if events[0]["seeds"] != [[*p, predict(config["truth"], p)] for p in INITIAL]:
+        raise ValueError("Unexpected seed observations")
     ledger = [t for e in events for t in e.get("turns", []) if t["wave"] < 6]
     if len(ledger) != 24:
         raise ValueError("Incomplete control")
@@ -38,7 +44,7 @@ def batch(path, n, thinking, scale):
         return bool(checks)
 
     order = sorted([NAMES[-1], *NAMES[:-1]], key=challenged, reverse=True)
-    if not challenged(order[0]):
+    if not short and not challenged(order[0]):
         raise ValueError("Control needs at least one challenged ballot")
     barrier = Barrier(n)
     start = time.monotonic()
@@ -47,25 +53,38 @@ def batch(path, n, thinking, scale):
         feedback = []
         text, schema = prompt(
             order[i],
-            "vote",
-            0,
-            ledger,
+            "private" if short else "vote",
+            2 if short else 0,
+            [] if short else ledger,
             events[0]["seeds"],
             Settings(verify="explicit"),
             feedback,
         )
-        cap = 220 * scale
-        expected = parallel.preflight(text, cap, thinking)
+        cap = (290 if short else 220) * scale
+        expected = (
+            backend.preflight(text, schema, thinking, cap)
+            if backend
+            else parallel.preflight(text, cap, thinking)
+        )
         barrier.wait(15)
         offset = time.monotonic() - start
-        r = engine(thinking)(text, cap, 801 + i, schema=schema)
+        infer = backend.engine(thinking) if backend else engine(thinking)
+        r = infer(text, cap, 801 + i, schema=schema)
         raw = r.pop("raw")
         if expected != r["inputs"]:
             raise ValueError("Template mismatch")
         try:
+            obj = json.loads(raw)
+            r["json_fields"] = isinstance(obj, dict) and set(obj) == set(
+                schema["properties"]
+            )
+        except ValueError:
+            r["json_fields"] = False
+        try:
             parse(raw, schema, 4)
             valid = r["finish"] == "stop" and r["mode_verified"]
-        except ValueError:
+        except ValueError as exc:
+            r["parser_error"] = str(exc)
             valid = False
         return dict(r, offset=offset, valid=valid, agent=order[i])
 
@@ -73,7 +92,11 @@ def batch(path, n, thinking, scale):
     with ThreadPoolExecutor(n) as pool:
         futures = [pool.submit(worker, i) for i in range(n)]
         while not all(f.done() for f in futures):
-            slots = sum(s["is_processing"] for s in parallel.get("/slots"))
+            slots = (
+                len(backend.slots())
+                if backend
+                else sum(s["is_processing"] for s in parallel.get("/slots"))
+            )
             samples.append(
                 dict(
                     slots=slots,
@@ -93,6 +116,8 @@ def batch(path, n, thinking, scale):
     )
     return {
         "n": n,
+        "short": short,
+        "backend": "basalt" if backend else "llama.cpp",
         "thinking": thinking,
         "scale": scale,
         "rows": rows,

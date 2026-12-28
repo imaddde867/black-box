@@ -1,6 +1,6 @@
 # Agora 004 · Model and reasoning
 
-Exploratory design. Only the Qwen3 pair is executable. No official 004 results are included. Historical 003 remains independent. A fresh A run is required.
+Exploratory design. Both runtime adapters are implemented. Qwen4 requires session qualification. No official 004 results are included. Historical 003 remains independent. A fresh A run is required.
 
 | Arm | Checkpoint | Backend | Mode | Status |
 |---|---|---|---|---|
@@ -85,20 +85,11 @@ Long linear-control final prompts with explicit verification, including a challe
 | 4 | Thinking | 2 |47.6|23.9|1600|1.15|29.01|
 | 4 | Thinking | 4 |164.7|42.1|1529|2.02|14.94|
 
-## Basalt qualification pending
+## Admission and replay
 
-[Basalt](https://github.com/jesdga95/basalt) supports Blackwell and describes RAM-resident experts on 16 GB cards. The [maintainer pack](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) derives from [official Qwen4](https://huggingface.co/Qwen/Qwen4-35B-A3B). It is 34.4 GB with calibrated NVFP4 experts, int8 dense weights and mixed auxiliary formats. File size does not establish resident memory. Host RAM, OS load, WSL limits, per-request KV and expert transfer bandwidth are material risks. No local Basalt execution, installation, speed, slot or memory claims. The desktop environment denied WSL administration and external weight downloads.
+[Windows setup, control benchmarks and Qwen4 qualification](BASALT.md) describe the two backends. C and D require proof from both control modes for the exact live server session. Switching workers or reserve between paired Basalt arms invalidates the paired comparison. Four logical scientists always commit at a common barrier even if a smaller scheduler is necessary.
 
-In a separate native x64 Basalt release directory with CUDA 13 cuBLAS and the matching Visual C++ runtime, follow the release's locked uv setup and doctor check. Example staging commands, untested here:
-
-```powershell
-uv sync --frozen
-.\bin\basalt.exe doctor
-uv tool run --from huggingface_hub hf download jesdga/Qwen4-35B-A3B-Basalt Qwen4-35B-A3B-NVFP4.basalt --local-dir models
-if ((Get-FileHash .\models\Qwen4-35B-A3B-NVFP4.basalt).Hash -ne '09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0') { throw 'Pack mismatch' }
-```
-
-Use a loopback-only server, start at max-context 8192, verify actual concurrent capacity and rendered templates, then qualify reasoning_effort none/high, bounded thinking, schema enforcement, seed handling, usage and streaming on controls. Check paging and offload before adopting four slots. If necessary test two workers or one with the same four-agent snapshot and release boundary. Record any scheduling or KV change. No Basalt adapter or fallback is enabled pending these checks.
+The earlier verification flag only checked mode and accounting evidence. It could pass a fully truncated run. The new audit reconstructs the frozen configuration, seeds, token limits, input counts, seven releases, four ordered scientists and retry outcomes. An unresolved length stop, transport failure, missing usage, wrong mode or unfinished protocol excludes the run. Completed but rejected actions, wrong hypotheses, invalid ballots and explicit abstentions remain scientific outcomes. A successful retry preserves its predecessor and both charges. A run may be eligible but have no score. Replay recomputes these fields in memory and the comparison command checks the event stream again. Historical files and original scores are unchanged.
 
 ## Interpretation
 

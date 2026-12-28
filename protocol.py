@@ -188,6 +188,8 @@ def execute(
     notify=None,
     thinking=None,
     activity=None,
+    backend=None,
+    workers=4,
 ):
     if cfg.scale < 1 or cfg.degree not in range(1, 5) or cfg.arm not in ("D", "C2"):
         raise ValueError("invalid protocol settings")
@@ -217,7 +219,15 @@ def execute(
                 else remaining
             )
             counts = {}
-            if cfg.verify == "explicit":
+            if backend:
+                n = backend.preflight(text, form, thinking, cap)
+                counts = {
+                    "preflight": n,
+                    "feedback_tokens": n - backend.count(plain, form, thinking, cap)
+                    if feedback
+                    else 0,
+                }
+            elif cfg.verify == "explicit":
                 n = (
                     parallel.preflight(text, cap, True)
                     if thinking
@@ -362,7 +372,7 @@ def execute(
         ledger.append(turn)
         return turn
 
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         for wave, (stage, count, limit) in enumerate(PLAN):
             sequential = cfg.arm == "C2" and stage in ("private", "discussion")
             batches = [[a] for a in NAMES] if sequential else [NAMES]
