@@ -177,7 +177,19 @@ def parse(raw, form, degree):
 
 
 def execute(
-    truth, cfg, old, emit, gate, stream, infer=parallel.infer, peer=None, notify=None
+    truth,
+    cfg,
+    old,
+    emit,
+    gate,
+    stream,
+    infer=parallel.infer,
+    peer=None,
+    notify=None,
+    thinking=None,
+    activity=None,
+    backend=None,
+    workers=4,
 ):
     if cfg.scale < 1 or cfg.degree not in range(1, 5) or cfg.arm not in ("D", "C2"):
         raise ValueError("invalid protocol settings")
@@ -207,11 +219,28 @@ def execute(
                 else remaining
             )
             counts = {}
-            if cfg.verify == "explicit":
-                n = parallel.preflight(text, cap)
+            if backend:
+                n = backend.preflight(text, form, thinking, cap)
                 counts = {
                     "preflight": n,
-                    "feedback_tokens": n - parallel.token_count(plain)
+                    "feedback_tokens": n - backend.count(plain, form, thinking, cap)
+                    if feedback
+                    else 0,
+                }
+            elif cfg.verify == "explicit":
+                n = (
+                    parallel.preflight(text, cap, True)
+                    if thinking
+                    else parallel.preflight(text, cap)
+                )
+                counts = {
+                    "preflight": n,
+                    "feedback_tokens": n
+                    - (
+                        parallel.token_count(plain, True)
+                        if thinking
+                        else parallel.token_count(plain)
+                    )
                     if feedback
                     else 0,
                 }
@@ -222,6 +251,8 @@ def execute(
 
             def live(s, timing=None, prior=prior):
                 timing = timing or {}
+                if activity:
+                    activity(who, timing.get("phase"))
                 stream(
                     who,
                     "" if stage == "vote" else s,
@@ -229,6 +260,8 @@ def execute(
                     timing.get("predicted_per_second", 0),
                 )
 
+            if activity:
+                activity(who, "Awaiting first token")
             try:
                 result = infer(text, cap, seed, live, form)
             except (OSError, RuntimeError, ValueError, HTTPException) as exc:
@@ -259,6 +292,10 @@ def execute(
                 raise RuntimeError("unverified budget")
             remaining -= result["tokens"]
             try:
+                if thinking is not None and (
+                    not result["mode_verified"] or result["finish"] != "stop"
+                ):
+                    raise ValueError("Incomplete response or mode mismatch")
                 return parse(result["raw"], form, cfg.degree), attempts
             except ValueError as exc:
                 result["error"] = str(exc)
@@ -335,7 +372,7 @@ def execute(
         ledger.append(turn)
         return turn
 
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         for wave, (stage, count, limit) in enumerate(PLAN):
             sequential = cfg.arm == "C2" and stage in ("private", "discussion")
             batches = [[a] for a in NAMES] if sequential else [NAMES]

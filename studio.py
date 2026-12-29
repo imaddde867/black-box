@@ -11,9 +11,11 @@ import webbrowser
 from dataclasses import asdict
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import basalt
 import parallel
 import runtime
 from audit_prompts import audit
@@ -53,6 +55,22 @@ def emit(kind, **data):
             if state.get("settings", {}).get("verify") == "explicit":
                 current = data["result"]
                 current["comparison"][-1]["label"] = "D2 · explicit"
+                if state.get("four"):
+                    from factorial import diagnostics
+
+                    current["comparison"][-1]["label"] = "004-" + state["four"]
+                    current["campaign"] = diagnostics(
+                        events,
+                        current,
+                        json.loads((folder / "config.json").read_text()),
+                    )
+                    samples = state.get("samples", [])
+                    current["gpu_samples"] = samples.copy()
+                    if samples and all("watts" in v for v in samples):
+                        current["campaign"]["gpu_wh_sampled"] = sum(
+                            (b["at"] - a["at"]) * (a["watts"] + b["watts"]) / 7200
+                            for a, b in pairwise(samples)
+                        )
                 if baseline:
                     current["comparison"][-2]["label"] = "D1 · implicit"
                     current["comparison"][-3]["label"] = "D0 · off"
@@ -107,13 +125,43 @@ def stream(who, text, tokens, speed=0):
             item.update(text=text, tokens=tokens, speed=round(speed, 1))
 
 
+def validate_server():
+    if state.get("four") in ("C", "D"):
+        return basalt.validate(official=not args.control)
+    props = parallel.get("/props")
+    if (
+        props.get("model_ftype") != "Q6_K"
+        or parallel.MODEL != runtime.MODEL
+        or parallel.get("/v1/models")["data"][0]["id"] != runtime.MODEL
+        or props["total_slots"] != 4
+        or props["default_generation_settings"]["n_ctx"] != 6144
+        or props["build_info"] != "b11721-ff5a23376"
+    ):
+        raise ValueError("Unvalidated runtime, model or slot configuration")
+    if any(slot["is_processing"] for slot in parallel.get("/slots")):
+        raise RuntimeError("Wait for all slots to be idle")
+
+
 def monitor():
     while True:
         try:
-            sample = parallel.resources()
+            sample = parallel.resources(power=bool(state.get("four")))
+            if state.get("four"):
+                if state["four"] in ("C", "D"):
+                    slots = basalt.slots()
+                    sample["slots"] = len(slots)
+                    sample["decode_tps"] = sum(x.get("tok_s") or 0 for x in slots)
+                else:
+                    sample["slots"] = sum(
+                        x["is_processing"] for x in parallel.get("/slots")
+                    )
             with lock:
                 state["gpu"] = sample
                 if state["status"] == "running":
+                    if state.get("four") and started:
+                        state.setdefault("samples", []).append(
+                            dict(at=time.monotonic() - started, **sample)
+                        )
                     for k, v in sample.items():
                         peak[k] = max(peak.get(k, 0), v)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -131,7 +179,11 @@ def gate():
 
 def report(r):
     lines = [
-        "# Agora 003 · D2" if "trio" in r else "# Agora 002 · " + r["arm"],
+        "# Agora 004-" + state["four"]
+        if state.get("four")
+        else "# Agora 003 · D2"
+        if "trio" in r
+        else "# Agora 002 · " + r["arm"],
         "",
         f"Rule `{r['truth']}` · vote `{r['formula']}` · {r['agreement']}",
         "",
@@ -155,13 +207,25 @@ def report(r):
     lines += [
         f"- {k} = {v}"
         for k, v in r.items()
-        if k not in ("comparison", "individuals", "tests", "queries", "paired", "trio")
+        if k
+        not in (
+            "comparison",
+            "individuals",
+            "tests",
+            "queries",
+            "paired",
+            "trio",
+            "gpu_samples",
+        )
     ]
     if "trio" in r:
         heads = (
             ["Metric", "D0", "D1", "D2"]
             if len(r["trio"][0]) == 4
-            else ["Metric", "D2 control"]
+            else [
+                "Metric",
+                "004-" + state["four"] if state.get("four") else "D2 control",
+            ]
         )
         lines += [
             "",
@@ -195,9 +259,14 @@ def report(r):
 def run():
     global folder, started
     try:
+        started = 0
         folder = Path("runs") / (
             (
-                ("smoke3-" if args.control else "exp3-")
+                (
+                    ("smoke4-" if args.control else "exp4-") + args.four + "-"
+                    if args.four
+                    else ("smoke3-" if args.control else "exp3-")
+                )
                 if args.explicit
                 else ("smoke2-" if args.control else "exp2-")
             )
@@ -207,10 +276,13 @@ def run():
         )
         folder.mkdir(parents=True)
         state["path"] = str(folder)
+        q4 = args.four in ("C", "D")
         config = {
+            **({"four": args.four, "reserve": 256} if args.four else {}),
             "settings": asdict(cfg),
-            "model": parallel.MODEL,
-            "options": parallel.OPTIONS,
+            "model": basalt.MODEL if q4 else parallel.MODEL,
+            "options": session if q4 else parallel.OPTIONS,
+            **({"ballot_room": [480, 320]} if q4 else {}),
             "sampling": runtime.SAMPLING,
             "plan": PLAN,
             "source": old["source"],
@@ -230,19 +302,40 @@ def run():
                 creationflags=subprocess.CREATE_NO_WINDOW,
             ).strip(),
             "peer": args.compare,
-            "build": parallel.get("/props").get("build_info"),
+            "build": basalt.VERSION if q4 else parallel.get("/props").get("build_info"),
             "gpu": state["gpu"],
         }
         (folder / "config.json").write_text(json.dumps(config, indent=2))
+        state["samples"] = []
         started = time.monotonic()
-        result = execute(truth, cfg, old, emit, gate, stream, peer=peer, notify=notify)
+        options = {}
+        if args.four:
+            from factorial import engine
+
+            thinking = args.four in ("B", "D")
+
+            def activity(who, phase):
+                with lock:
+                    state["live"][who]["phase"] = phase
+
+            options = {
+                "infer": basalt.engine(thinking) if q4 else engine(thinking),
+                "backend": basalt if q4 else None,
+                "workers": session["workers"] if q4 else 4,
+                "thinking": thinking,
+                "activity": activity,
+            }
+        result = execute(
+            truth, cfg, old, emit, gate, stream, peer=peer, notify=notify, **options
+        )
         report(result)
         state.update(status="complete", elapsed=result["wall"])
     except Exception as exc:  # noqa: BLE001 - expose worker failures to the local observer
         traceback.print_exc()
-        state.update(status="error", error=str(exc), live={})
-        if started:
-            emit("failure", error=str(exc))
+        with lock:
+            state.update(status="error", error=str(exc), live={})
+            if started:
+                emit("failure", error=str(exc))
 
 
 def load(path):
@@ -286,22 +379,82 @@ class Handler(BaseHTTPRequestHandler):
                 if state["status"] == "running" and started:
                     state["elapsed"] = time.monotonic() - started
                 return self.send(
-                    dict(state, events=events[int(idx) if idx.isdecimal() else 0 :])
+                    dict(
+                        state,
+                        samples=[],
+                        events=events[int(idx) if idx.isdecimal() else 0 :],
+                    )
                 )
         self.send_error(404)
 
     def do_POST(self):
-        if self.headers.get("Origin") != origin or args.replay:
+        if (
+            self.headers.get("Origin") != origin
+            or self.headers.get("Host") != origin[7:]
+            or args.replay
+        ):
             return self.send_error(403)
         with lock:
-            if self.path == "/start" and state["status"] == "ready":
+            if args.finish004 and self.path == "/prepare-d" and args.four == "B" and state["status"] == "complete":
+                state["status"] = "switching"
+                self.send(True)
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            if args.four and self.path == "/shutdown" and state["status"] != "running":
+                state["status"] = "stopping"
+                self.send(True)
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            if (
+                args.four
+                and self.path
+                in (
+                    ("/select/C", "/select/D")
+                    if args.four in ("C", "D")
+                    else ("/select/A", "/select/B")
+                )
+                and state["status"] in ("ready", "complete", "error")
+            ):
+                if state["status"] != "ready":
+                    events.clear()
+                    peak.clear()
+                    state.update(
+                        status="ready",
+                        path="",
+                        elapsed=0,
+                        paused=False,
+                        error="",
+                        live={},
+                        samples=[],
+                    )
+                    skip.clear()
+                args.four = state["four"] = self.path[-1]
+            elif self.path == "/start" and state["status"] == "ready":
+                if args.four:
+                    try:
+                        if args.finish004:
+                            counts = {a: len(list(Path("runs").glob(f"exp4-{a}-*"))) for a in "ABCD"}
+                            expected = {"A": 0, "B": 0, "C": 1, "D": 1}
+                            if args.four in ("B", "D"):
+                                expected["A"] = 1
+                            if args.four == "D":
+                                expected["B"] = 1
+                            if counts != expected:
+                                raise ValueError("Unexpected archive count. Preserve existing attempts and check run order.")
+                        checked = validate_server()
+                        if checked != session:
+                            raise RuntimeError("Engine changed. Restart observer.")
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        state["error"] = str(exc)
+                        return self.send_error(409)
+                    state["error"] = ""
                 state["status"] = "running"
                 threading.Thread(target=run, daemon=True).start()
             elif self.path == "/pause":
                 state["paused"] = not state["paused"]
             elif self.path == "/next":
                 skip.set()
-            elif self.path in ["/delay/" + str(n) for n in (0, 1, 3, 7, 15)]:
+            elif self.path in ["/delay/" + str(n) for n in (0, 1, 3, 5, 7, 15)]:
                 state["delay"] = int(self.path.split("/")[-1])
                 skip.set()
             else:
@@ -311,6 +464,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--four", choices=list("ABCD"))
+    parser.add_argument("--pilot-scale", type=int, choices=[3, 4], default=3)
     parser.add_argument("--replay")
     parser.add_argument("--control", choices=["linear", "interaction"])
     parser.add_argument(
@@ -325,7 +480,23 @@ if __name__ == "__main__":
     parser.add_argument("--degree", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--scale", type=int, choices=[1, 2], default=1)
     parser.add_argument("--open", action="store_true")
+    parser.add_argument("--finish004", action="store_true")
     args = parser.parse_args()
+    if args.four:
+        state["delay"] = 5
+    if args.finish004:
+        if args.control or args.replay or args.four not in ("A", "B", "D"):
+            parser.error("Finish mode requires official A, B or D")
+        state["finish004"] = True
+    if args.four:
+        args.explicit = True
+        if (
+            args.compare
+            or args.verify
+            or args.scale != 1
+            or (not args.smoke and args.pilot_scale != 3)
+        ):
+            parser.error("004 uses isolated, fixed settings")
     port = (
         8777
         if args.explicit and args.replay
@@ -341,13 +512,19 @@ if __name__ == "__main__":
         if args.verify
         else 8771
     )
+    if args.four:
+        port = 8785 if args.replay else 8784
     origin = f"http://127.0.0.1:{port}"
     if args.replay:
         folder = (
             max(
                 p.parent
                 for p in Path("runs").glob(
-                    "exp3-*/report.md" if args.explicit else "exp2-*/report.md"
+                    f"exp4-{args.four}-*/report.md"
+                    if args.four
+                    else "exp3-*/report.md"
+                    if args.explicit
+                    else "exp2-*/report.md"
                 )
             )
             if args.replay == "latest"
@@ -355,12 +532,25 @@ if __name__ == "__main__":
         )
         config = json.loads((folder / "config.json").read_text())
         events.extend(load(folder))
+        if config.get("four"):
+            from factorial import archive_warning, diagnostics
+
+            state["error"] = archive_warning(events)
+            if not state["error"]:
+
+                saved_result = events[-1]["result"]
+                saved_result.setdefault("campaign", {}).update(
+                    diagnostics(events, saved_result, config)
+                )
+            state["four"] = config["four"]
+            if config["four"] in ("C", "D"):
+                state["workers"] = config["options"]["workers"]
         state.update(
             status="replay",
             path=str(folder),
             settings=config["settings"],
             model=config["model"],
-            control=folder.name.startswith(("smoke2-", "smoke3-")),
+            control=folder.name.startswith(("smoke2-", "smoke3-", "smoke4-")),
             historical=[r for r in events[0]["historical"] if "ballots" in r],
         )
     else:
@@ -374,7 +564,7 @@ if __name__ == "__main__":
         truth = {"linear": CONTROL, "interaction": "x*z+y-1"}.get(args.control, SECRET)
         old = (
             history(truth)
-            if not args.control
+            if not args.control and not args.four
             else {"source": "", "points": [], "scores": []}
         )
         if args.explicit:
@@ -385,7 +575,7 @@ if __name__ == "__main__":
                 or args.degree != 4
             ):
                 parser.error("D2 requires unchanged D settings")
-            if not args.control and not args.compare:
+            if not args.four and not args.control and not args.compare:
                 args.compare = next(
                     (
                         str(p.parent)
@@ -399,11 +589,30 @@ if __name__ == "__main__":
                 )
                 if not args.compare:
                     parser.error("Missing completed D1 baseline")
+        if args.four:
+            cfg = Settings(verify="explicit", scale=args.pilot_scale)
+            from factorial import validate_task
+
+            validate_task(truth, args.control)
+            state["four"] = args.four
         baseline = load(args.compare) if args.compare else None
         peer = baseline[-1]["result"] if baseline else None
         if peer and peer["truth"] != truth:
             raise ValueError("Different tasks")
-        size = parallel.boot()
+        session = None
+        if args.four in ("C", "D"):
+            session = validate_server()
+            size = basalt.CTX
+            state["workers"] = session["workers"]
+        else:
+            import socket
+
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", 18464)) == 0:
+                    parser.error("Stop Basalt before starting llama.cpp")
+            size = parallel.boot()
+            if args.four:
+                validate_server()
         if baseline and cfg.verify and cfg.arm == "D":
             saved = json.loads((Path(args.compare) / "config.json").read_text())
             expected = {
@@ -443,7 +652,7 @@ if __name__ == "__main__":
             state["baseline"] = Path(args.compare).name
         state.update(
             settings=asdict(cfg),
-            model=parallel.MODEL,
+            model=basalt.MODEL if session else parallel.MODEL,
             control=args.control,
             historical=[r for r in old["scores"] if "ballots" in r],
         )
@@ -460,3 +669,6 @@ if __name__ == "__main__":
     if args.open:
         webbrowser.open(origin)
     server.serve_forever()
+    server.server_close()
+    if state["status"] == "switching":
+        raise SystemExit(42)

@@ -6,3 +6,6 @@ __pycache__/
 benchmark.json
 .agora-rule
 .agora-server
+
+*.basalt
+models/
