@@ -511,8 +511,10 @@ if __name__ == "__main__":
         config = json.loads((folder / "config.json").read_text())
         events.extend(load(folder))
         if config.get("four"):
-            if events and events[-1]["kind"] == "result":
-                from factorial import diagnostics
+            from factorial import archive_warning, diagnostics
+
+            state["error"] = archive_warning(events)
+            if not state["error"]:
 
                 saved_result = events[-1]["result"]
                 saved_result.setdefault("campaign", {}).update(

@@ -101,6 +101,12 @@ class Integrity(unittest.TestCase):
         call.update(mode_verified=True, reasoning=call["tokens"] + 1)
         self.assertFalse(factorial.audit(events, r, cfg)["accounting_verified"])
 
+    def test_interrupted_archive(self):
+        events, _, _ = self.simulate("wrong")
+        self.assertIn("6/7 waves", factorial.archive_warning(events[:-2]))
+        self.assertIn("Failed", factorial.archive_warning(events + [{"kind": "failure"}]))
+        self.assertFalse(factorial.archive_warning(events))
+
     def test_all_cut(self):
         events, r, cfg = self.simulate("all")
         d = factorial.diagnostics(events, r, cfg)

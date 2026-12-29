@@ -266,6 +266,19 @@ def compare(results):
     return {"points": pts, "arms": rows, "contrasts": contrasts}
 
 
+def archive_warning(events):
+    """Report durable progress only. In-flight attempts have unknown usage."""
+    if events and events[-1]["kind"] == "result" and "result" in events[-1]:
+        return ""
+    releases = [e for e in events if e["kind"] == "release"]
+    tokens = sum(c["tokens"] for e in releases for c in e["calls"])
+    state = "Failed" if events and events[-1]["kind"] == "failure" else "Incomplete"
+    return (
+        f"{state} archive | {len(releases)}/7 waves released | "
+        f"{tokens} recorded generated tokens | final usage unknown | excluded from comparisons"
+    )
+
+
 if __name__ == "__main__":
     import json
     import sys
@@ -286,6 +299,8 @@ if __name__ == "__main__":
             if schedules.setdefault("basalt", schedule) != schedule:
                 raise ValueError("Different Basalt scheduling or placement")
         events = load(path)
+        if warning := archive_warning(events):
+            raise ValueError(warning)
         r = events[-1]["result"]
         signature = [
             config[k] for k in ("settings", "seed", "tie_seed", "plan", "sampling")
