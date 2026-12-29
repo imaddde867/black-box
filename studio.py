@@ -395,6 +395,11 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self.send_error(403)
         with lock:
+            if args.finish004 and self.path == "/prepare-d" and args.four == "B" and state["status"] == "complete":
+                state["status"] = "switching"
+                self.send(True)
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             if args.four and self.path == "/shutdown" and state["status"] != "running":
                 state["status"] = "stopping"
                 self.send(True)
@@ -427,6 +432,15 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/start" and state["status"] == "ready":
                 if args.four:
                     try:
+                        if args.finish004:
+                            counts = {a: len(list(Path("runs").glob(f"exp4-{a}-*"))) for a in "ABCD"}
+                            expected = {"A": 0, "B": 0, "C": 1, "D": 1}
+                            if args.four in ("B", "D"):
+                                expected["A"] = 1
+                            if args.four == "D":
+                                expected["B"] = 1
+                            if counts != expected:
+                                raise ValueError("Unexpected archive count. Preserve existing attempts and check run order.")
                         checked = validate_server()
                         if checked != session:
                             raise RuntimeError("Engine changed. Restart observer.")
@@ -440,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 state["paused"] = not state["paused"]
             elif self.path == "/next":
                 skip.set()
-            elif self.path in ["/delay/" + str(n) for n in (0, 1, 3, 7, 15)]:
+            elif self.path in ["/delay/" + str(n) for n in (0, 1, 3, 5, 7, 15)]:
                 state["delay"] = int(self.path.split("/")[-1])
                 skip.set()
             else:
@@ -466,7 +480,14 @@ if __name__ == "__main__":
     parser.add_argument("--degree", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--scale", type=int, choices=[1, 2], default=1)
     parser.add_argument("--open", action="store_true")
+    parser.add_argument("--finish004", action="store_true")
     args = parser.parse_args()
+    if args.four:
+        state["delay"] = 5
+    if args.finish004:
+        if args.control or args.replay or args.four not in ("A", "B", "D"):
+            parser.error("Finish mode requires official A, B or D")
+        state["finish004"] = True
     if args.four:
         args.explicit = True
         if (
@@ -648,3 +669,6 @@ if __name__ == "__main__":
     if args.open:
         webbrowser.open(origin)
     server.serve_forever()
+    server.server_close()
+    if state["status"] == "switching":
+        raise SystemExit(42)

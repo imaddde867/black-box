@@ -1,7 +1,7 @@
 # Windows PowerShell 5.1+ or PowerShell 7. Run from a normal user terminal.
 [CmdletBinding()]
 param(
-    [ValidateSet('Qwen4','Qwen3','Install','Stop','Replay','Check','Staged','Sweep','Connect')]
+    [ValidateSet('Qwen4','Qwen3','Install','Stop','Replay','Check','Staged','Sweep','Connect','Finish','RerunD')]
     [string]$Action='Qwen4',
     [ValidateSet('A','B','C','D')][string]$Arm,
     [string]$Replay='latest',
@@ -193,6 +193,14 @@ try {
     }
     if ($Action -eq 'Install'){Install-AgoraBasalt;return}
     if ($Action -eq 'Stop'){Stop-AgoraObserver;Stop-AgoraBasalt;Stop-AgoraLlama;return}
+    if ($Action -eq 'Finish'){
+        Stop-AgoraObserver
+        Stop-AgoraBasalt
+        & python studio.py --four A --finish004 --open
+        if ($LASTEXITCODE -ne 42){Assert-AgoraExit 'Observer';return}
+        $Action='RerunD'
+    }
+    if ($Action -eq 'RerunD'){$Arm='D'}
     if ($Action -eq 'Qwen3'){
         if (!$Arm){$Arm='A'}
         if ($Arm -notin 'A','B'){throw 'Use A or B with Qwen3'}
@@ -202,7 +210,7 @@ try {
         if (!$Arm){$Arm='C'}
         if ($Arm -notin 'C','D'){throw 'Use C or D with Qwen4'}
         if ($Action -eq 'Connect'){Connect-AgoraLocal}
-        if ($Action -in 'Staged','Sweep','Connect'){
+        if ($Action -in 'Staged','Sweep','Connect','RerunD'){
             $script:archiveSha=(Get-FileHash ($folder+'.zip')).Hash
             $script:exeSha=(Get-FileHash $exe).Hash
             if ($script:archiveSha -ne '9858B53058CB57808CB44B49049CC90360767DEE3EFE430ECEEEFA06FDB1DB65' -or
@@ -233,6 +241,7 @@ try {
         foreach ($width in 4,2,1){
             if($width -gt $MaxWorkers){continue}
             foreach ($reserve in 700,1200){
+                if ($Action -eq 'RerunD' -and ($width -ne 2 -or $reserve -ne 700)){continue}
                 try {
                     Start-AgoraBasalt $width $reserve
                     & python qualify004.py
@@ -249,7 +258,8 @@ try {
         }
         if (!$passed){throw 'No qualified Basalt configuration. See runs. Qwen3 remains available via Agora4.ps1 Qwen3.'}
     }
-    & python studio.py --four $Arm --open
+    if ($Action -eq 'RerunD'){& python studio.py --four D --finish004 --open}
+    else {& python studio.py --four $Arm --open}
     Assert-AgoraExit 'Observer'
 } finally {Pop-Location}
 

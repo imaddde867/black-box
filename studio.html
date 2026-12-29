@@ -32,7 +32,7 @@ footer{padding:.8em 0}#warning{color:#ffbd8b}.locked{display:grid;place-items:ce
 </style>
 <main>
 <header><div><small class="mint" id="label">◈ PROJECT AGORA / 002</small><h1>Independent thought before collaboration</h1></div>
-<div class="row"><select id="delay" aria-label="Presentation delay"><option value="0">No delay</option><option value="1">1s / round</option><option selected value="3">3s / round</option><option value="7">7s / round</option><option value="15">15s / round</option></select>
+<div class="row"><select id="delay" aria-label="Presentation delay"><option value="0">No delay</option><option value="1">1s / round</option><option selected value="3">3s / round</option><option value="5">5s / round</option><option value="7">7s / round</option><option value="15">15s / round</option></select>
 <button id="pause" hidden>Pause</button><button id="next" hidden>Next ›</button><button id="start" disabled>START ▶</button></div></header>
 <section id="campaign" hidden>
 <div class="between"><div class="row">
@@ -129,7 +129,9 @@ function render(){
   $('model').textContent=s.model+' · '+workers+' workers · usage confirmed at barriers'
   $('arm').value=s.four
   $('arm').disabled=running||s.status==='replay'
-  $('advance').hidden=s.status!=='complete'||!['A','C'].includes(s.four)
+  $('advance').hidden=s.status!=='complete'||!(s.finish004?['A','B']:['A','C']).includes(s.four)
+  if(s.finish004)$('advance').textContent=s.four==='B'?'Prepare D rerun':'Prepare B'
+  if(s.finish004)$('arm').disabled=true
   document.title='Agora 004-'+s.four
   document.querySelector('h1').textContent=['A','C'].includes(s.four)?'Direct generation':'Extended reasoning'
   $('label').textContent='PROJECT AGORA / 004-'+s.four+' · '+(s.control?'CONTROL':'EXPLORATORY')+(review?' · REVIEW':'')
@@ -180,7 +182,7 @@ async function selectArm(arm){
  if(response.ok)location.reload()
 }
 $('arm').onchange=()=>selectArm($('arm').value)
-$('advance').onclick=()=>selectArm(s.four==='C'?'D':'B')
+$('advance').onclick=()=>s.finish004&&s.four==='B'?post('prepare-d'):selectArm(s.four==='C'?'D':'B')
 $('start').onclick=async()=>{if(s.status==='ready'){$('start').disabled=true;await post('start')}else{pos=-1;playing=true;held=false;step()}}
 $('timeline').onclick=e=>{if(e.target.dataset.i!=null){playing=false;pos=Number(e.target.dataset.i)}}
 $('pause').onclick=()=>playing?held=!held:post('pause')
@@ -189,7 +191,9 @@ $('next').onclick=()=>playing?step():post('next')
 async function poll(){
  try{
   if(s.status!=='replay'){
+   const firstPoll=!s.status
    s=await (await fetch('/state?from='+log.length)).json()
+   if(firstPoll&&s.four)$('delay').value=String(s.delay)
    log.push(...s.events)
    if(s.status==='replay'){playing=true;held=true;step()}
   }

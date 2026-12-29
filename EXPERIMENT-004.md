@@ -95,3 +95,11 @@ The earlier verification flag only checked mode and accounting evidence. It coul
 
 factorial.py preserves original group rows and recomputes group and individual scores on 128 common points excluding all included observations. Report B−A, D−C, C−A, D−B and (D−C)−(B−A). Missing arms remain unavailable. Read the original report for diversity, corrections, contradicted matches, order and consensus. Suspect claims are heuristic. Matching a peer does not establish influence. Backend, dense versus MoE architecture, precision, template, tokenizer and scheduling confound cross-family comparisons. Equal ceilings do not equal compute. Treat the first campaign as descriptive only.
 
+
+## Completion plan, recorded before A and B
+
+Retain the first official C. Exclude the first official D from primary contrasts and report it alongside the replacement regardless of the replacement outcome. D had 19,859 generated tokens including 14,406 reported reasoning tokens, 125.391 inference seconds, 21 revisions and four valid ballots. One unresolved request excludes it despite the ballots.
+
+Offline replay showed that Atlas used division in private wave two. The integer grammar excludes division. Its 109-token retry ended inside the formula string at the generation ceiling. Sage supplied a 122-character cubic in the first discussion round. The existing 120-character input limit runs before expression parsing. Only 59 tokens remained, below the retry minimum of 96. This completed rejection is distinct from the unfinished Atlas response. No answers, rules or scores were altered.
+
+Use `.\Agora4.ps1 Finish` under the runtime owner's Windows account. Inspect A, prepare B, then prepare the single D rerun using the observer buttons. Each requires manual START. Five-second presentation delay is adjustable. The D handoff only accepts the original two workers and 700 MiB reserve, with fresh control qualification. If that handoff fails before an official attempt, use `.\Agora4.ps1 RerunD`. The completion launcher checks counts before START. Keep every attempt, including interruptions. Never replace a failed replacement. Compare eligible archives only with factorial.py, retaining their original scores and using common points excluding all included observations. Describe individual change without assuming discussion caused it.

@@ -107,6 +107,14 @@ class Integrity(unittest.TestCase):
         self.assertIn("Failed", factorial.archive_warning(events + [{"kind": "failure"}]))
         self.assertFalse(factorial.archive_warning(events))
 
+    def test_frozen_polynomial_boundary(self):
+        from mathbox import key
+
+        self.assertIsNone(key("(x + y)/2"))
+        self.assertEqual(key("x" + " " * 119), key("x"))
+        self.assertIsNone(key("x" + " " * 121))
+        self.assertIsNone(key("x**5"))
+
     def test_all_cut(self):
         events, r, cfg = self.simulate("all")
         d = factorial.diagnostics(events, r, cfg)
