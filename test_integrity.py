@@ -153,6 +153,11 @@ class Integrity(unittest.TestCase):
 
 
 class BasaltAPI(unittest.TestCase):
+    def test_basalt_vote_room(self):
+        for limit, reasoning in [(660, 180), (390, 70), (750, 494), (870, 614)]:
+            self.assertEqual(basalt.controls(True, limit)["reasoning_budget_tokens"], reasoning)
+            self.assertEqual(basalt.controls(False, limit)["reasoning_budget_tokens"], 0)
+
     def test_contract(self):
         for thinking in [False, True]:
             self.check_stream(thinking)

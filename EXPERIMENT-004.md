@@ -6,8 +6,8 @@ Exploratory design. Both runtime adapters are implemented. Qwen4 requires sessio
 |---|---|---|---|---|
 | A | Qwen3-8B Q6_K | llama.cpp b11721-ff5a23376 | direct | control tested |
 | B | same | same | thinking | control tested |
-| C | Qwen4-35B-A3B NVFP4 pack | Basalt | none | blocked |
-| D | same | same | high with bounded reasoning | blocked |
+| C | Qwen4-35B-A3B NVFP4 pack | Basalt | none | qualified with two workers |
+| D | same | same | high with bounded reasoning | qualified with two workers |
 
 ## Reproduce locally
 
@@ -24,7 +24,7 @@ python bench004.py $linearDirectory
 python studio.py --four A --open
 ```
 
-The loopback observer on port 8784 waits for START. Choose A or B. After A, Prepare next configuration clears the displayed ledger and waits for another START. Pause takes effect at a barrier. Inspect released waves with the timeline. Failed sessions can be inspected on disk and relaunched. Do not retry selectively based on accuracy. Record failed trials. C and D stay disabled.
+The loopback observer on port 8784 waits for START. Choose A/B on llama.cpp or C/D on the qualified Basalt server. After A, Prepare next configuration clears the displayed ledger and waits for another START. Pause takes effect at a barrier. Inspect released waves with the timeline. Failed sessions can be inspected on disk and relaunched. Do not retry selectively based on accuracy. Record failed trials. Switch families with Agora4.ps1.
 
 ```powershell
 # Offline, port 8785. Substitute B or a saved directory as needed
@@ -51,7 +51,7 @@ The private archive check runs before admission. Only the original seed measurem
 
 6,000 per scientist, 24,000 total, 24 tests. First ballot capped at 660. Up to one retry within remaining wave allowance if at least 96 tokens remain. Unknown usage charges the attempted cap and disqualifies comparison. Early finishes leave unused tokens. Both scales tested on identical long vote histories. All 14 responses at each scale passed parsing and mode checks. The higher scale increased four-stream thinking overlap time from 10.34 to 14.94 seconds without improving completion reliability in this sample. Freeze the lower ceiling before official data collection.
 
-parallel.py renders and tokenizes each request before admission against 6,144 per slot. The four-slot configuration uses Q8_0 KV, flash attention and 24,576 total context. runtime.py sets enable_thinking per request and reasoning_budget_tokens to zero or max(1, cap minus 256) to leave answer space. JSON schema remains active. Presence of separate reasoning deltas was verified in B and absence in A, even with the legacy server default off. Temperature 0.6, top_p 0.9, top_k 20 and the original wave, agent and attempt seed schedule are fixed. Prompt caching is requested off. Different parallel scheduling can still change samples.
+For A/B, parallel.py renders and tokenizes each request before admission against 6,144 per slot. The four-slot configuration uses Q8_0 KV, flash attention and 24,576 total context. runtime.py sets enable_thinking per request and reasoning_budget_tokens to zero or max(1, cap minus 256) to leave answer space. JSON schema remains active. Presence of separate reasoning deltas was verified in B and absence in A, even with the legacy server default off. Temperature 0.6, top_p 0.9, top_k 20 and the original wave, agent and attempt seed schedule are fixed. Prompt caching is requested off. Different parallel scheduling can still change samples.
 
 Stream timing includes the first reasoning or visible delta. Hidden content is separately retokenized in memory then discarded. The server provided total completion usage without an exact reasoning split. Estimated counts omit markers and can differ at token boundaries. Slots are sampled independently of arrival intervals. Prefill duration is available from completed timings. Live per-agent prefill cannot be inferred reliably from slot counters. Energy integrates sampled whole-GPU power between samples including any presentation delays. No whole-system energy, reliable page-in counters or independently confirmed layer-placement split.
 

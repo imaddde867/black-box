@@ -282,6 +282,7 @@ def run():
             "settings": asdict(cfg),
             "model": basalt.MODEL if q4 else parallel.MODEL,
             "options": session if q4 else parallel.OPTIONS,
+            **({"ballot_room": [480, 320]} if q4 else {}),
             "sampling": runtime.SAMPLING,
             "plan": PLAN,
             "source": old["source"],

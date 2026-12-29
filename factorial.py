@@ -293,7 +293,7 @@ if __name__ == "__main__":
         config = json.loads((path / "config.json").read_text())
         arm = config["four"]
         if arm in ("C", "D"):
-            schedule = tuple(
+            schedule = (tuple(config.get("ballot_room", [256, 256])),) + tuple(
                 config["options"].get(k) for k in ("workers", "reserve", "granted")
             )
             if schedules.setdefault("basalt", schedule) != schedule:

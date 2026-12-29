@@ -32,10 +32,17 @@ def request(route, body=None):
         return json.load(response)
 
 
+def reasoning_limit(limit):
+    # Qwen4 control ballots exceeded 381 visible tokens. Only the
+    # vote has a 660-token first attempt and a 390-token length retry.
+    room = {660: 480, 390: 320}.get(limit, 256)
+    return max(1, limit - room)
+
+
 def controls(thinking, limit):
     return {
         "reasoning_effort": "high" if thinking else "none",
-        "reasoning_budget_tokens": max(1, limit - 256) if thinking else 0,
+        "reasoning_budget_tokens": reasoning_limit(limit) if thinking else 0,
         "return_progress": True,
     }
 

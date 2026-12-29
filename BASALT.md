@@ -5,7 +5,7 @@ Use a normal PowerShell terminal in the project directory. Keep other GPU client
 ```powershell
 .\Agora4.ps1 Check
 .\Agora4.ps1 Install
-.\Agora4.ps1 Staged C
+.\Agora4.ps1 Staged C -MaxWorkers 2
 # After inspection, select D in the same observer. Each run needs a fresh click.
 # From a second terminal when idle, switch to A or B
 .\Agora4.ps1 Qwen3 A
@@ -34,7 +34,7 @@ For optional single-worker tuning after a Qwen3 interaction control is available
 
 The generated local v2 config binds 127.0.0.1 port 18464, one named model, 8,192 context, int8 KV and no prefix or conversation cache. The installation changes only the dedicated copy's web monitor retention from 100 conversations to zero. A nonzero monitor capacity blocks the session. Do not enable debug request logging. Private run data and runtime logs stay under ignored runs/. Never upload these directories.
 
-The adapter checks the release encoder digest, rendered template, special-token boundaries, input capacity and usage. C requests none and zero reasoning budget. D requests high with max(1, cap minus 256) and bare wrap-up. Both request schema-constrained answers. Mode requires agreement of streamed reasoning presence and reported reasoning counts. Text is discarded in memory. Reported completion totals already include reasoning. Visible text is retokenized separately and can omit control markers. Seeds and sampling are requested identically. Different samplers need not produce identical draws.
+The adapter checks the release encoder digest, rendered template, special-token boundaries, input capacity and usage. C requests none and zero reasoning budget. D requests high with bare wrap-up. See the cap-specific allocation below. Both request schema-constrained answers. Mode requires agreement of streamed reasoning presence and reported reasoning counts. Text is discarded in memory. Reported completion totals already include reasoning. Visible text is retokenized separately and can omit control markers. Seeds and sampling are requested identically. Different samplers need not produce identical draws.
 
 The launcher tries four workers first, then two and one. Each tries 700 and 1,200 MiB reserves. A failed trial alone cannot establish memory pressure. Check the actual error. A new process must pass two full independent control tasks per mode, offline audit, repeated private and challenged ballot batches and observed overlap before it can admit official runs. The proof is tied to process and settings. The scheduler always uses a four-agent snapshot and release barrier. Fewer workers add queue latency and can change batching. A JSON object with the correct fields can still contain an invalid polynomial. Report both outcomes.
 
@@ -58,3 +58,33 @@ Two repetitions per cell on the interaction control. Aggregate range includes pr
 |Vote|B|1|50.12-50.25|52.37|2755.81|1.36|8.51|11.44|-|2/2|806/332|10128|21.35|
 |Vote|B|2|85.9-91.28|47.8|1708.99|1.91|9.65|12.54|10.42|4/4|1612/588|10128|21.41|
 |Vote|B|4|131.75-134.2|37.96|1538.12|3.56|12.83|16.12|11.62|8/8|3224/1022|10247|21.18|
+
+## Qwen4 qualification on 29 December 2026
+
+Native Windows v0.11.0 verified the specified pack on one 5060 Ti. Reproduce the qualified configuration using Staged C -MaxWorkers 2. Cold launch to health took 26.10 s. Use two workers for both arms, 700 MiB reserve, automatic expert placement, SSD table, INT8 KV, 8192 per slot and speculation off. The two-worker schedule still releases all four scientists together.
+
+Four active generations were observed. Four-worker interaction controls took 31.52 and 28.67 s direct. Thinking with 256 answer tokens left one unresolved truncation after two recoveries. A 384-token reserve recovered its one truncation but missed the stricter zero-truncation qualification criterion. Automatic fallback changed worker count before the next test. Four workers have not been retested with the final allocation. This is not evidence of a two-slot hardware limit. Earlier interrupted controls are excluded. One previous session spilled 7.1 GiB of experts to SSD and logged low system commit. The cause of cancellation is unknown.
+
+Before official runs, D now requests 180 reasoning tokens at cap 660 and 70 at cap 390, reserving 480 and 320 respectively. Other caps use max(1, cap minus 256). These are request limits by cap, including any coincident retry caps. The server may count a closing marker. The ceiling, query policy, prompts, attempts and individual phase totals remain frozen. Qwen3 retains its original 256 reserve. This allocation difference and worker count confound cross-family comparisons. Record both. The reserve was calibrated on controls and does not guarantee completion.
+
+|Control|Arm|Input|Generated|Reasoning reported|Visible est.|Inference s|GPU Wh|
+|---|---|---:|---:|---:|---:|---:|---:|
+|Interaction|C|41259|4470|0|4442|36.31|1.25|
+|Interaction|D|43414|19040|14404|4607|128.97|4.60|
+|Linear|C|27319|3348|0|3320|30.62|0.95|
+|Linear|D|32110|17503|13699|3769|116.70|4.14|
+
+112 completed calls, no parser rejection, invalid ballot or truncation. Peak control VRAM 15273 MiB and system RAM 21.07 GiB. Qualification samples reached 10.72 GiB GPU expert allocation, 8.17 GiB host experts and 10.28 GiB Basalt working set. Last cumulative counters showed 98.4% GPU lookups and no SSD expert lookups. Device-wide PCIe receive peaked at 22296030 KB/s. Sampled Windows page inputs peaked at 2082/s, outputs at zero. File-backed reads also count as page inputs.
+
+Warm batches repeated twice. All 24 responses passed. Rates are tokens/s. Agent and prompt columns divide server counter deltas by corresponding decode and prompt seconds. Times are mean seconds except minimum two-stream overlap. R/V sums reported reasoning and estimated visible counts.
+
+|Prompt|Arm|Width|Aggregate|Agent|Prompt/s|First|Visible|Elapsed|Overlap|R/V|
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|Private|C|1|88.83-92.90|116.77|1210|0.24|0.24|1.16|-|0/210|
+|Private|C|2|139.55-148.25|92.02|1329|0.33|0.33|1.73|1.05|0/496|
+|Private|D|1|106.61-107.14|116.52|1402|0.22|5.80|6.58|-|1230/174|
+|Private|D|2|170.73|96.04|1288|0.36|7.20|9.01|8.23|2460/612|
+|Vote|C|1|90.76-92.95|115.19|5137|0.49|0.49|2.51|-|0/459|
+|Vote|C|2|130.38-141.47|88.01|5340|0.72|0.72|3.52|2.11|0/956|
+|Vote|D|1|92.90-94.78|115.62|5069|0.50|2.54|5.24|-|362/620|
+|Vote|D|2|121.43-130.80|87.86|5220|0.73|3.52|6.16|4.34|724/824|
