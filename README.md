@@ -33,7 +33,7 @@ In discussion each turn has one address, and it covers the note, the formula and
 - **One named peer** reaches only the sender and that peer. The other two are not told.
 - **Self** is the only address in the private, proposal and vote stages. Proposals are still released to everyone.
 
-Measurements from the private waves become public once all four proposals are released. Private notes and draft formulas stay private. Agents see at most the first 380 characters of any note. Within a wave, the order of turns in the prompt rotates so no agent is always read last. The group answer is a plurality over symbolically equal ballots, with a seeded tie break. See [protocol.py](protocol.py).
+Measurements from the private waves become public once all four proposals are released. Private notes and draft formulas stay private. Agents see at most the first 380 characters of any note. Within a wave, the order of turns in the prompt rotates so no agent is always read last. The group answer is a plurality over symbolically equal ballots, with a seeded tie break. See [protocol.py](protocol.py) and [visibility.py](visibility.py).
 
 ## What each experiment varies
 
@@ -121,9 +121,10 @@ Expected SHA-256 `cb042ccd76795a8830d6be6bd4165245847cc68e41797b13bd61aed4c2cfbc
 
 | Path | Role |
 |---|---|
-| `agents.py`, `protocol.py`, `mathbox.py` | The team, the wave protocol, the polynomial task |
+| `agents.py`, `visibility.py`, `protocol.py` | The team, who can read each message, the wave protocol. Start here |
+| `mathbox.py` | The polynomial task |
 | `measure.py`, `evidence.py`, `telemetry.py`, `factorial.py` | Measures and the 004 audit |
-| `studio.py`, `studio.html` | Observer: live view, recording, replay |
+| `studio.py`, `studio.html`, `archive.py` | Observer: live view, recording, loading and replay |
 | `runtime.py`, `parallel.py`, `basalt.py` | Local model engines |
 | `qualify004.py`, `bench004.py`, `audit_prompts.py` | Control qualification, benchmark, prompt token audit |
 | `docs/`, `legacy/`, `tests/` | Protocols and Qwen4 setup, sequential 001, unit tests |

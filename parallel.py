@@ -54,7 +54,7 @@ def boot():
         info = get("/props")
     except URLError:
         if runtime.ready():
-            raise RuntimeError("Stop the single-slot engine with Stop-Agora.ps1 first")
+            raise RuntimeError("Stop the single-slot engine with legacy\\Stop-Agora.ps1 first")
         with runtime.open_log("parallel.log") as out:
             proc = subprocess.Popen(
                 ["wsl.exe", "-d", "Ubuntu-24.04", "-e", runtime.SERVER, *OPTIONS],
