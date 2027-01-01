@@ -1,10 +1,9 @@
 """Count saved D1 prompts with the local tokenizer. Never calls generation."""
 
-import json
 import sys
-from pathlib import Path
 
 import parallel
+from archive import load
 from protocol import PLAN, Settings, prompt
 
 
@@ -56,8 +55,7 @@ def audit(events):
 
 
 if __name__ == "__main__":
-    path = Path(sys.argv[1]) / "events.jsonl"
-    rows = audit([json.loads(s) for s in path.read_text(encoding="utf8").splitlines()])
+    rows = audit(load(sys.argv[1]))
     print(
         "Wave, agent, off, implicit, explicit, delta, free after full wave cap, sources and measurements"
     )
