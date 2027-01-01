@@ -9,7 +9,7 @@ from threading import Barrier
 
 import parallel
 from factorial import engine
-from lab import NAMES
+from agents import NAMES
 from mathbox import CONTROL, INITIAL, SECRET, key, predict
 from protocol import Settings, parse, prompt
 from studio import load

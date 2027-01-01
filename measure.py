@@ -5,7 +5,7 @@ import random
 from itertools import combinations, product
 from pathlib import Path
 
-from lab import NAMES, TIE
+from agents import NAMES, TIE
 from mathbox import INITIAL, key, score, vote
 
 

@@ -20,7 +20,7 @@ import parallel
 import runtime
 from audit_prompts import audit
 from evidence import science
-from lab import SEED, TIE
+from agents import SEED, TIE
 from mathbox import CONTROL, SECRET
 from measure import history
 from protocol import PLAN, Settings, execute

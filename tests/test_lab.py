@@ -1,6 +1,6 @@
 import unittest
 import json
-from lab import *
+from legacy.lab import *
 from mathbox import *
 
 

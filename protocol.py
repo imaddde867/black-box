@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from http.client import HTTPException
 
 import parallel
-from lab import NAMES, SEED, decode, schema
+from agents import NAMES, SEED, decode, schema
 from mathbox import INITIAL, key, predict
 from measure import summarize
 from telemetry import response

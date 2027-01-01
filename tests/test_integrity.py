@@ -11,7 +11,7 @@ import factorial
 import parallel
 import protocol
 import runtime
-from lab import SEED, TIE
+from agents import SEED, TIE
 from mathbox import CONTROL
 
 

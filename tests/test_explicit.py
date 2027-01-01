@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import parallel
 from evidence import outcome
-from lab import NAMES
+from agents import NAMES
 from measure import summarize
 from protocol import Settings, parse, prompt
 

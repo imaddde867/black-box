@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import lab
+from legacy import lab
 from mathbox import CONTROL, key
 from measure import common, diversity
 from protocol import PLAN, Settings, execute, parse, prompt

@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
-import lab
+from legacy import lab
 import runtime
 
 events = []
@@ -121,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         url = urlsplit(self.path)
         if url.path=="/":
-            return self.send(Path("index.html").read_bytes(),"text/html; charset=utf-8")
+            return self.send(Path(__file__).with_name("index.html").read_bytes(),"text/html; charset=utf-8")
         if url.path=="/report" and folder and (folder/"report.md").exists():
             return self.send((folder/"report.md").read_bytes(),"text/plain; charset=utf-8")
         if url.path=="/truth":

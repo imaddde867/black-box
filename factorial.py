@@ -54,7 +54,7 @@ def audit(events, result, config):
     """Reconstruct eligibility from releases. Never trust a saved summary flag."""
     from dataclasses import asdict
 
-    from lab import NAMES, SEED, TIE
+    from agents import NAMES, SEED, TIE
     from protocol import PLAN, Settings
 
     cfg = config or {}
