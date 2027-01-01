@@ -36,6 +36,7 @@ OPTIONS = [
     "--reasoning",
     "off",
 ]
+LOGS = Path("runs/logs")
 SAMPLING = {"temperature": 0.6, "top_p": 0.9, "top_k": 20}
 http = build_opener(ProxyHandler({}))
 
@@ -48,10 +49,15 @@ def ready():
         return False
 
 
+def open_log(name):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    return (LOGS / name).open("a")
+
+
 def boot():
     if ready():
         return None
-    with open("engine.log", "a") as log:
+    with open_log("engine.log") as log:
         proc = subprocess.Popen(
             ["wsl.exe", "-d", "Ubuntu-24.04", "-e", SERVER, *OPTIONS],
             stdout=log,
@@ -63,7 +69,7 @@ def boot():
         if ready():
             return proc
         time.sleep(1)
-    raise RuntimeError("Local model unavailable. See engine.log")
+    raise RuntimeError("Local model unavailable. See runs/logs/engine.log")
 
 
 def response_format(schema):
@@ -222,5 +228,6 @@ if __name__ == "__main__":
         144,
         123,
     )
-    Path("benchmark.json").write_text(json.dumps(result, indent=2))
+    Path("runs").mkdir(exist_ok=True)
+    Path("runs/benchmark.json").write_text(json.dumps(result, indent=2))
     print(result)

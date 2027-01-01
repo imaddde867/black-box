@@ -1,5 +1,6 @@
 """Loopback-only Basalt 0.11.0 transport and qualification identity."""
 
+import ctypes
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ VERSION = "0.11.0"
 CTX = 8192
 SESSION = Path("runs/basalt-session.json")
 PROOF = Path("runs/basalt-qualified.json")
+_encoder_lock = threading.Lock()
 
 
 def request(route, body=None):
@@ -45,9 +47,6 @@ def controls(thinking, limit):
         "reasoning_budget_tokens": reasoning_limit(limit) if thinking else 0,
         "return_progress": True,
     }
-
-
-_encoder_lock = threading.Lock()
 
 
 def encoder():
@@ -175,8 +174,6 @@ def validate(official=False, *, probe=False):
     if not configured({"model": MODEL, "build": VERSION, "options": check}):
         raise ValueError("Unrecognized Basalt installation")
     if os.name == "nt":
-        import ctypes
-
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.OpenProcess.restype = ctypes.c_void_p
         handle = kernel.OpenProcess(0x1000, False, info["pid"])

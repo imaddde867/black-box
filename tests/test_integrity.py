@@ -3,7 +3,10 @@
 import io
 import json
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from time import sleep
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import basalt
@@ -11,8 +14,8 @@ import factorial
 import parallel
 import protocol
 import runtime
-from lab import SEED, TIE
-from mathbox import CONTROL
+from agents import SEED, TIE
+from mathbox import CONTROL, key
 
 
 class Integrity(unittest.TestCase):
@@ -104,12 +107,12 @@ class Integrity(unittest.TestCase):
     def test_interrupted_archive(self):
         events, _, _ = self.simulate("wrong")
         self.assertIn("6/7 waves", factorial.archive_warning(events[:-2]))
-        self.assertIn("Failed", factorial.archive_warning(events + [{"kind": "failure"}]))
+        self.assertIn(
+            "Failed", factorial.archive_warning(events + [{"kind": "failure"}])
+        )
         self.assertFalse(factorial.archive_warning(events))
 
     def test_frozen_polynomial_boundary(self):
-        from mathbox import key
-
         self.assertIsNone(key("(x + y)/2"))
         self.assertEqual(key("x" + " " * 119), key("x"))
         self.assertIsNone(key("x" + " " * 121))
@@ -163,8 +166,12 @@ class Integrity(unittest.TestCase):
 class BasaltAPI(unittest.TestCase):
     def test_basalt_vote_room(self):
         for limit, reasoning in [(660, 180), (390, 70), (750, 494), (870, 614)]:
-            self.assertEqual(basalt.controls(True, limit)["reasoning_budget_tokens"], reasoning)
-            self.assertEqual(basalt.controls(False, limit)["reasoning_budget_tokens"], 0)
+            self.assertEqual(
+                basalt.controls(True, limit)["reasoning_budget_tokens"], reasoning
+            )
+            self.assertEqual(
+                basalt.controls(False, limit)["reasoning_budget_tokens"], 0
+            )
 
     def test_contract(self):
         for thinking in [False, True]:
@@ -225,8 +232,6 @@ class BasaltAPI(unittest.TestCase):
         self.assertTrue(r["mode_verified"])
 
     def test_template_includes_schema(self):
-        from types import SimpleNamespace
-
         with (
             patch.object(
                 basalt,
@@ -244,9 +249,6 @@ class BasaltAPI(unittest.TestCase):
         self.assertIn("response_format", send.call_args_list[0].args[1])
 
     def test_encoder_first_wave(self):
-        from concurrent.futures import ThreadPoolExecutor
-        from time import sleep
-
         def load_module(_):
             sleep(0.02)
             return {"Qwen4ChatEncoder": object}
@@ -271,7 +273,9 @@ class BasaltAPI(unittest.TestCase):
     def test_private_encoder_fallback_checks_digest(self):
         basalt._load_encoder.cache_clear()
         with (
-            patch("pathlib.Path.read_bytes", side_effect=[PermissionError(), b"modified"]) as read,
+            patch(
+                "pathlib.Path.read_bytes", side_effect=[PermissionError(), b"modified"]
+            ) as read,
             patch("runpy.run_path") as execute,
             self.assertRaisesRegex(RuntimeError, "Unexpected Basalt template"),
         ):

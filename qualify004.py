@@ -1,24 +1,25 @@
 """Local-only qualification. Never opens an official run or sends START."""
 
+import ctypes as c
 import json
+import re
 import subprocess
 import sys
 import threading
 import time
+from itertools import product
 from pathlib import Path
+from urllib.request import Request
 
 import basalt
 import factorial
 import runtime
+from archive import load
 from bench004 import batch
-from studio import load
 
 
 def placement():
     """Only numeric placement and performance counters. Omit prompts and request logs."""
-    import re
-    from urllib.request import Request
-
     req = Request(basalt.URL + "/metrics", headers={"Accept": "text/plain"})
     with runtime.http.open(req, timeout=10) as response:
         lines = response.read().decode().splitlines()
@@ -48,8 +49,6 @@ def placement():
 
 def pci_sample():
     """Device-wide instantaneous rates from NVIDIA. Zero is distinct from unavailable."""
-    import ctypes as c
-
     try:
         nv = c.CDLL("nvml.dll")
         if nv.nvmlInit_v2():
@@ -139,79 +138,71 @@ def sample_host(stop, output):
         stop.wait(3)
 
 
+def known_controls():
+    """Completed 004-A controls on the interaction task, earliest first."""
+    for report in sorted(Path("runs").glob("smoke4-A-*/report.md")):
+        config = json.loads(report.with_name("config.json").read_text())
+        if config["truth"] == "x*z+y-1":
+            yield report.parent
+
+
+def check_batch(data, n, short, peak):
+    """Stop qualification on incomplete output, prefix reuse or missing concurrency."""
+    if any(
+        not r["json_fields"]
+        or not r["mode_verified"]
+        or r["finish"] != "stop"
+        or r["reasoning"] is None
+        for r in data["rows"]
+    ):
+        raise RuntimeError("Incomplete benchmark generation or invalid mode")
+    if data["delta"].get("basalt_prefix_cache_hit_tokens_total", 0) > 0:
+        raise RuntimeError("Unexpected shared prefix reuse")
+    if short:
+        return
+    decoding = max((s["decoding"] for s in data["samples"]), default=0)
+    if peak < n or (n > 1 and (data["overlap"] <= 0 or decoding < n)):
+        raise RuntimeError("Concurrent decoding not demonstrated")
+
+
 def qualify(info, root):
     width = info["workers"]
     print("Checking", width, "worker(s), placement", placement(), flush=True)
-    candidate = None
-    for task in ("interaction", "linear"):
-        for arm in ("C", "D"):
-            path = smoke(arm, task)
-            if task == "interaction" and arm == "C":
-                candidate = path
+    controls = {
+        (task, arm): smoke(arm, task)
+        for task in ("interaction", "linear")
+        for arm in ("C", "D")
+    }
     # Prefer the same challenged control as the reference if locally available.
-    for p in sorted(Path("runs").glob("smoke4-A-*/report.md")):
-        cfg = json.loads(p.with_name("config.json").read_text())
-        if cfg["truth"] == "x*z+y-1":
-            candidate = p.parent
-            break
-    for repeat in range(2):
-        for short in (True, False):
-            for thinking in (False, True):
-                for n in (1, 2, 4):
-                    if n > width:
-                        continue
-                    before = placement()
-                    data = batch(candidate, n, thinking, 3, backend=basalt, short=short)
-                    after = placement()
-                    data["placement"] = after
-                    data["delta"] = {
-                        k: v - before[k]
-                        for k, v in after.items()
-                        if "_total" in k and k in before
-                    }
-                    rows = data["rows"]
-                    peak = max((s["slots"] for s in data["samples"]), default=0)
-                    print(
-                        repeat,
-                        "short" if short else "ballot",
-                        "D" if thinking else "C",
-                        n,
-                        round(data["tps"], 1),
-                        "tok/s",
-                        peak,
-                        "slots",
-                        sum(r["valid"] for r in rows),
-                        "accepted",
-                        flush=True,
-                    )
-                    with (root / "bench.jsonl").open("a") as f:
-                        print(json.dumps(data), file=f)
-                    if any(
-                        not r["json_fields"]
-                        or not r["mode_verified"]
-                        or r["finish"] != "stop"
-                        or r["reasoning"] is None
-                        for r in rows
-                    ):
-                        raise RuntimeError(
-                            "Incomplete benchmark generation or invalid mode"
-                        )
-                    if data["delta"].get("basalt_prefix_cache_hit_tokens_total", 0) > 0:
-                        raise RuntimeError("Unexpected shared prefix reuse")
-                    if not short and (
-                        peak < n
-                        or (
-                            n > 1
-                            and (
-                                data["overlap"] <= 0
-                                or max(
-                                    (s["decoding"] for s in data["samples"]), default=0
-                                )
-                                < n
-                            )
-                        )
-                    ):
-                        raise RuntimeError("Concurrent decoding not demonstrated")
+    candidate = next(known_controls(), controls["interaction", "C"])
+    widths = [n for n in (1, 2, 4) if n <= width]
+    for repeat, short, thinking, n in product(
+        range(2), (True, False), (False, True), widths
+    ):
+        before = placement()
+        data = batch(candidate, n, thinking, 3, backend=basalt, short=short)
+        after = placement()
+        data["placement"] = after
+        data["delta"] = {
+            k: v - before[k] for k, v in after.items() if "_total" in k and k in before
+        }
+        peak = max((s["slots"] for s in data["samples"]), default=0)
+        print(
+            repeat,
+            "short" if short else "ballot",
+            "D" if thinking else "C",
+            n,
+            round(data["tps"], 1),
+            "tok/s",
+            peak,
+            "slots",
+            sum(r["valid"] for r in data["rows"]),
+            "accepted",
+            flush=True,
+        )
+        with (root / "bench.jsonl").open("a") as f:
+            print(json.dumps(data), file=f)
+        check_batch(data, n, short, peak)
     if basalt.validate() != info:
         raise RuntimeError("Session changed")
     proof = {"passed": ["C", "D"], "session": info, "evidence": str(root)}
@@ -219,6 +210,29 @@ def qualify(info, root):
     tmp.write_text(json.dumps(proof))
     tmp.replace(basalt.PROOF)
     print("Control qualification passed. Official runs still require manual START.")
+
+
+def probe_ballots(root):
+    """Repeat single-worker ballots to compare engine settings. Grants no proof."""
+    candidate = next(known_controls())
+    for thinking, i in product((False, True), range(3)):
+        data = batch(candidate, 1, thinking, 3, backend=basalt, short=False)
+        data["placement"] = placement()
+        with (root / "probe.jsonl").open("a") as f:
+            print(json.dumps(data), file=f)
+        r = data["rows"][0]
+        print(
+            root,
+            thinking,
+            i,
+            round(data["tps"], 1),
+            r["finish"],
+            r["mode_verified"],
+            r["valid"],
+            flush=True,
+        )
+        if not r["mode_verified"] or r["finish"] != "stop" or not r["json_fields"]:
+            raise RuntimeError("Probe failed")
 
 
 if __name__ == "__main__":
@@ -236,35 +250,7 @@ if __name__ == "__main__":
     sampler.start()
     try:
         if probe:
-            candidate = next(
-                p.parent
-                for p in sorted(Path("runs").glob("smoke4-A-*/report.md"))
-                if json.loads(p.with_name("config.json").read_text())["truth"]
-                == "x*z+y-1"
-            )
-            for thinking in (False, True):
-                for i in range(3):
-                    data = batch(candidate, 1, thinking, 3, backend=basalt, short=False)
-                    data["placement"] = placement()
-                    with (root / "probe.jsonl").open("a") as f:
-                        print(json.dumps(data), file=f)
-                    r = data["rows"][0]
-                    print(
-                        root,
-                        thinking,
-                        i,
-                        round(data["tps"], 1),
-                        r["finish"],
-                        r["mode_verified"],
-                        r["valid"],
-                        flush=True,
-                    )
-                    if (
-                        not r["mode_verified"]
-                        or r["finish"] != "stop"
-                        or not r["json_fields"]
-                    ):
-                        raise RuntimeError("Probe failed")
+            probe_ballots(root)
         else:
             qualify(info, root)
     finally:

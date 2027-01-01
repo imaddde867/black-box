@@ -8,11 +8,11 @@ from pathlib import Path
 from threading import Barrier
 
 import parallel
+from agents import NAMES
+from archive import load
 from factorial import engine
-from lab import NAMES
 from mathbox import CONTROL, INITIAL, SECRET, key, predict
 from protocol import Settings, parse, prompt
-from studio import load
 
 
 def batch(path, n, thinking, scale, *, backend=None, short=False):

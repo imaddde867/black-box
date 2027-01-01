@@ -1,5 +1,7 @@
 # Windows inference for Agora 004
 
+This covers the launcher, the Qwen4 engine and the control benchmarks for [Experiment 004](EXPERIMENT-004.md), which asks how the same four-scientist exchange changes with the model and its reasoning mode. What the scientists see and when is described in the [README](../README.md). Run every command from the repository root.
+
 Use a normal PowerShell terminal in the project directory. Keep other GPU clients idle. The observer never sends START. Installation uses the current user's local application data and requires uv, curl.exe, Python 3.12, an existing NVIDIA driver and CUDA 13 cuBLAS. No driver, pagefile, WSL or security policy edits.
 
 ```powershell

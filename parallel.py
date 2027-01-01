@@ -54,8 +54,8 @@ def boot():
         info = get("/props")
     except URLError:
         if runtime.ready():
-            raise RuntimeError("Stop the single-slot engine with Stop-Agora.ps1 first")
-        with open("parallel.log", "a") as out:
+            raise RuntimeError("Stop the single-slot engine with legacy\\Stop-Agora.ps1 first")
+        with runtime.open_log("parallel.log") as out:
             proc = subprocess.Popen(
                 ["wsl.exe", "-d", "Ubuntu-24.04", "-e", runtime.SERVER, *OPTIONS],
                 stdout=out,
@@ -63,7 +63,7 @@ def boot():
             )
         for _ in range(180):
             if proc.poll() is not None:
-                raise RuntimeError("See parallel.log")
+                raise RuntimeError("See runs/logs/parallel.log")
             time.sleep(1)
             try:
                 info = get("/props")
@@ -109,6 +109,37 @@ def resources(power=False):
         if parts[2].strip().replace(".", "", 1).isdigit():
             sample["watts"] = float(parts[2])
     return sample
+
+
+def token_count(text, thinking=False):
+    """Use the same local chat template and tokenizer as generation."""
+
+    def post(path, **body):
+        req = runtime.Request(
+            URL + path, json.dumps(body).encode(), {"Content-Type": "application/json"}
+        )
+        with runtime.http.open(req, timeout=15) as result:
+            return json.load(result)
+
+    formatted = post(
+        "/apply-template",
+        messages=[{"role": "user", "content": text}],
+        chat_template_kwargs={"enable_thinking": thinking},
+    )["prompt"]
+    return len(
+        post("/tokenize", content=formatted, add_special=True, parse_special=True)[
+            "tokens"
+        ]
+    )
+
+
+def preflight(text, limit, thinking=False):
+    n = token_count(text, thinking) if thinking else token_count(text)
+    if n + limit > 6144:
+        raise ValueError(
+            f"Context overflow: {n} prompt + {limit} reserved > 6144. Stopped without trimming."
+        )
+    return n
 
 
 def bench(n):
@@ -160,34 +191,3 @@ if __name__ == "__main__":
     Path("runs/parallel-bench.json").write_text(json.dumps(data, indent=2))
     for b in data:
         print(b["n"], b["tps"], b["overlap"], b["peaks"])
-
-
-def token_count(text, thinking=False):
-    """Use the same local chat template and tokenizer as generation."""
-
-    def post(path, **body):
-        req = runtime.Request(
-            URL + path, json.dumps(body).encode(), {"Content-Type": "application/json"}
-        )
-        with runtime.http.open(req, timeout=15) as result:
-            return json.load(result)
-
-    formatted = post(
-        "/apply-template",
-        messages=[{"role": "user", "content": text}],
-        chat_template_kwargs={"enable_thinking": thinking},
-    )["prompt"]
-    return len(
-        post("/tokenize", content=formatted, add_special=True, parse_special=True)[
-            "tokens"
-        ]
-    )
-
-
-def preflight(text, limit, thinking=False):
-    n = token_count(text, thinking) if thinking else token_count(text)
-    if n + limit > 6144:
-        raise ValueError(
-            f"Context overflow: {n} prompt + {limit} reserved > 6144. Stopped without trimming."
-        )
-    return n
