@@ -1,10 +1,12 @@
 import json
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import studio
 from legacy import lab
 from mathbox import CONTROL, key
 from measure import common, diversity
@@ -179,10 +181,6 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(key("x*(y+z)"), key("z*x+x*y"))
 
     def test_paired_release(self):
-        import tempfile
-
-        import studio
-
         _, saved, _ = self.simulate()
         for e in saved:
             e.update(gpu={}, at=1)
@@ -207,10 +205,6 @@ class ProtocolTests(unittest.TestCase):
             )
 
     def test_three_arm_report(self):
-        import tempfile
-
-        import studio
-
         _, saved, _ = self.simulate()
         for e in saved:
             e.update(gpu={}, at=1)

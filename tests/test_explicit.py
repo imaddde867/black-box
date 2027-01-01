@@ -3,8 +3,8 @@ import unittest
 from unittest.mock import patch
 
 import parallel
-from evidence import outcome
 from agents import NAMES
+from evidence import outcome
 from measure import summarize
 from protocol import Settings, parse, prompt
 

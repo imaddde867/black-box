@@ -1,7 +1,9 @@
 import re
 import unittest
+from pathlib import Path
 
-from protocol import Settings, conflict, parse, prompt
+from protocol import PLAN, Settings, conflict, parse, prompt
+from studio import load
 from telemetry import intervals, response
 
 
@@ -64,11 +66,6 @@ class Checks(unittest.TestCase):
         self.assertEqual(label(""), "no expression")
 
     def test_recorded_history(self):
-        from pathlib import Path
-
-        from protocol import PLAN
-        from studio import load
-
         paths = sorted(Path("runs").glob("exp2-D-*/report.md"))
         if not paths:
             self.skipTest("local D history unavailable")

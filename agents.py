@@ -10,6 +10,7 @@ TIE = 1807
 
 
 def schema(recipients, count):
+    """JSON schema of a reply that may address these recipients and ask for count tests."""
     text = {"type": "string"}
     fields = {
         "to": {"enum": recipients},
@@ -27,15 +28,16 @@ def schema(recipients, count):
         },
         "ready": {"type": "boolean"},
     }
-    return dict(
-        type="object",
-        properties=fields,
-        required=list(fields),
-        additionalProperties=False,
-    )
+    return {
+        "type": "object",
+        "properties": fields,
+        "required": list(fields),
+        "additionalProperties": False,
+    }
 
 
 def decode(raw, recipients, count, final):
+    """Validate a reply. A final reply must carry a formula."""
     a = json.loads(raw)
     if not isinstance(a, dict) or set(a) != {"to", "note", "formula", "tests", "ready"}:
         raise ValueError("missing or extra fields")

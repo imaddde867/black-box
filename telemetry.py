@@ -7,13 +7,14 @@ from mathbox import key, score
 
 
 def intervals(calls):
+    """How long calls streamed at the same time, from first to last content arrival."""
     spans = [
         (c["offset"] + c["first"], c["offset"] + c["last"])
         for c in calls
         if c.get("last")
     ]
     edges = sorted({x for pair in spans for x in pair})
-    durations = Counter()
+    durations = Counter()  # seconds spent at each number of parallel streams
     for a, b in itertools.pairwise(edges):
         durations[sum(x <= a and b <= y for x, y in spans)] += b - a
     window = sum(durations.values())
@@ -25,7 +26,42 @@ def intervals(calls):
     }
 
 
+def cell(value):
+    if value is None:
+        return "—"
+    return f"{value:.3f}" if isinstance(value, float) else str(value)
+
+
+def call_row(call, release):
+    """One attempt in the timeline. Only a scientist's last attempt waits at the barrier."""
+    start, end = call["offset"], call["offset"] + call["seconds"]
+    first, last = call.get("first"), call.get("last")
+    timings = call.get("timings") or {}
+    retried = any(
+        c["who"] == call["who"] and c["attempt"] > call["attempt"]
+        for c in release["calls"]
+    )
+    fields = [
+        release["wave"] + 1,
+        call["who"] + "." + str(call["attempt"] + 1),
+        start,
+        start + first if last else None,
+        start + last if last else None,
+        end,
+        last - first if last else None,
+        first,
+        timings.get("prompt_ms", 0) / 1000 if timings else None,
+        timings.get("predicted_ms", 0) / 1000 if timings else None,
+        timings.get("predicted_per_second"),
+        call["inputs"] + call["tokens"] if timings else None,
+        None if retried else max(0, release["at"] - end),
+        f"{call['tokens']}/{call['limit']} · {call.get('finish') or '—'} · {call.get('error', 'accepted')}",
+    ]
+    return "|" + "|".join(map(cell, fields)) + "|"
+
+
 def timeline(events):
+    releases = [e for e in events if e["kind"] == "release"]
     lines = [
         "## Execution timeline",
         "",
@@ -34,75 +70,49 @@ def timeline(events):
         "|Wave|Agent.try|Start|First|Last|End|Span|TTFT|PP|Decode|tok/s|Context tokens|Wait|Outcome|",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for e in events:
-        if e["kind"] != "release":
-            continue
-        calls = e["calls"]
-        for c in calls:
-            s = c["offset"]
-            end = s + c["seconds"]
-            t = c.get("timings") or {}
-            wait = (
-                max(0, e["at"] - end)
-                if not any(
-                    d["who"] == c["who"] and d["attempt"] > c["attempt"] for d in calls
-                )
-                else None
-            )
-            first, last = c.get("first"), c.get("last")
-            fields = [
-                e["wave"] + 1,
-                c["who"] + "." + str(c["attempt"] + 1),
-                s,
-                s + first if last else None,
-                s + last if last else None,
-                end,
-                last - first if last else None,
-                first,
-                t.get("prompt_ms", 0) / 1000 if t else None,
-                t.get("predicted_ms", 0) / 1000 if t else None,
-                t.get("predicted_per_second"),
-                c["inputs"] + c["tokens"] if t else None,
-                wait,
-                f"{c['tokens']}/{c['limit']} · {c.get('finish') or '—'} · {c.get('error', 'accepted')}",
-            ]
-            lines.append(
-                "|"
-                + "|".join(
-                    f"{x:.3f}" if isinstance(x, float) else "—" if x is None else str(x)
-                    for x in fields
-                )
-                + "|"
-            )
+    lines += [call_row(c, e) for e in releases for c in e["calls"]]
     lines += [
         "",
         "|Wave|Peak streams|Four-way s|Window s|Four-way %|First attempts only %|",
         "|---|---|---|---|---|---|",
     ]
-    for e in events:
-        if e["kind"] == "release":
-            d = intervals(e["calls"])
-            first = intervals([c for c in e["calls"] if not c["attempt"]])
-            lines.append(
-                f"|{e['wave'] + 1}|{d['peak']}|{d['four']:.3f}|{d['window']:.3f}|{d['percent']:.1f}|{first['percent']:.1f}|"
-            )
+    for e in releases:
+        d = intervals(e["calls"])
+        first = intervals([c for c in e["calls"] if not c["attempt"]])
+        lines.append(
+            f"|{e['wave'] + 1}|{d['peak']}|{d['four']:.3f}|{d['window']:.3f}|{d['percent']:.1f}|{first['percent']:.1f}|"
+        )
     return lines
 
 
-def response(turn, item, known):
-    f = turn["formula"]
+def response(turn, item, contradicted):
+    """What a scientist submitted next after seeing one counterexample."""
     if turn["status"] == "invalid":
         return "invalid response"
     if turn["status"] == "abstain":
         return "abstained"
-    if not f:
+    if not turn["formula"]:
         return "no expression"
-    if key(f) == key(item["formula"]):
+    if key(turn["formula"]) == key(item["formula"]):
         return "retained despite contradiction"
-    return "different · contradicted" if known else "different · fits visible data"
+    return (
+        "different · contradicted" if contradicted else "different · fits visible data"
+    )
+
+
+def repeats_own_contradiction(turn, turns):
+    """Whether the author had already submitted this formula and seen it fail."""
+    return any(
+        u["who"] == turn["who"]
+        and u["conflict"]
+        and key(u["formula"]) == key(turn["formula"])
+        and u["id"] < turn["id"]
+        for u in turns
+    )
 
 
 def metrics(events, pts, truth):
+    """Report table for one run, rescored on the given held-out points."""
     r = events[-1]["result"]
     calls = [c for e in events for c in e.get("calls", [])]
     turns = [t for e in events for t in e.get("turns", [])]
@@ -135,14 +145,7 @@ def metrics(events, pts, truth):
             ),
             "Source-turn exposures · retries collapsed": len(exposures),
             "Previously contradicted own formula repeated": sum(
-                any(
-                    u["who"] == t["who"]
-                    and u["conflict"]
-                    and key(u["formula"]) == key(t["formula"])
-                    and u["id"] < t["id"]
-                    for u in turns
-                )
-                for t in turns
+                repeats_own_contradiction(t, turns) for t in turns
             ),
             "Accepted / rejected attempts": f"{sum('error' not in c for c in calls)} / {sum('error' in c for c in calls)}",
             "Generated / input": f"{r['generated']} / {r['inputs']}",
