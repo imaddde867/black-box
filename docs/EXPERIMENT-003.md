@@ -1,5 +1,7 @@
 # 003 · Explicit numerical verification
 
+Path note: this file moved to docs/. Run every command from the repository root.
+
 Does showing a computed discrepancy help a model correct its own polynomial? D1 supplied the first conflicting measurement beside each eligible expression. D2 replaces that suffix with a numerical check. For example, a toy proposal might appear as
 
 ```text
@@ -10,7 +12,7 @@ The formula remains in its existing notebook entry. No extra query, symbolic sug
 
 ## Run locally
 
-Use the [Windows setup](README.md) and [002 protocol](EXPERIMENT-002.md). Run one live study at a time. The annotated snapshots are agora-001 (public sample), agora-002 and agora-002.1. Historical Boolean verify values map to OFF and IMPLICIT. D2 stores the string explicit.
+Use the [Windows setup](../README.md) and [002 protocol](EXPERIMENT-002.md). Run one live study at a time. The annotated snapshots are agora-001 (public sample), agora-002 and agora-002.1. Historical Boolean verify values map to OFF and IMPLICIT. D2 stores the string explicit.
 
 ```powershell
 .\Agora2.ps1
