@@ -1,18 +1,20 @@
 # Agora 002 · Independent thought before collaboration
 
+Path note: this file moved to docs/. Run every command from the repository root. The Experiment 001 launchers it uses moved to legacy/.
+
 **Question.** How much of the diversity present before disclosure survives discussion? A single task and sample cannot identify the causal effect of communication. The most informative comparison here is within a run, from sealed preliminary reports to private final votes.
 
 ## Launch on Windows
 
-Use the Python 3.12, model and Ubuntu WSL CUDA setup in [README](README.md). The new server needs llama.cpp continuous batching, Q8 KV, structured output, per-token timings and slots. Only one engine should occupy VRAM. Keep the two servers local to a trusted machine.
+Use the Python 3.12, model and Ubuntu WSL CUDA setup in [README](../README.md). The new server needs llama.cpp continuous batching, Q8 KV, structured output, per-token timings and slots. Only one engine should occupy VRAM. Keep the two servers local to a trusted machine.
 
 ```powershell
-.\Stop-Agora.ps1                 # if the 001 engine is still loaded
+.\legacy\Stop-Agora.ps1          # if the 001 engine is still loaded
 .\Agora2.ps1                     # D alone, localhost 8771, waits for START
 .\Agora2.ps1 -Replay latest      # 8774, read-only, no inference
 .\Stop-Agora2.ps1                # stop idle 002 observers and release the model
-.\Agora.ps1                      # original A/B/C
-.\Agora.ps1 -Replay latest       # original 001 replay
+.\legacy\Agora.ps1               # original A/B/C
+.\legacy\Agora.ps1 -Replay latest # original 001 replay
 ```
 
 Replay accepts a saved session directory in place of latest. A running observer reopens its session. Stop before changing it. The live view follows the newest round. Pause waits for a barrier. Next skips a pending delay. Click a round to inspect it and Return to latest to follow live. Replay steps through complete releases, not reconstructed token animations. Only the observer sees all workspaces. Final answers and truth open after all four ballots return or fail.

@@ -1,5 +1,7 @@
 # Agora 004 · Model and reasoning
 
+Path note: this file moved to docs/. Run every command from the repository root.
+
 Exploratory design. Both runtime adapters are implemented. Qwen4 requires session qualification. No official 004 results are included. Historical 003 remains independent. A fresh A run is required.
 
 | Arm | Checkpoint | Backend | Mode | Status |
@@ -11,7 +13,7 @@ Exploratory design. Both runtime adapters are implemented. Qwen4 requires sessio
 
 ## Reproduce locally
 
-Use the existing Windows Python 3.12 and WSL2 CUDA setup in README. Place the same GGUF at the repository root. The private rule and matching completed 003 archive are required for official mode. Controls work separately. Never publish runs, logs, weights or the private rule. Keep other model clients idle.
+Use the existing Windows Python 3.12 and WSL2 CUDA setup in [README](../README.md). Place the same GGUF at the repository root. The private rule and matching completed 003 archive are required for official mode. Controls work separately. Never publish runs, logs, weights or the private rule. Keep other model clients idle.
 
 ```powershell
 python -m unittest discover

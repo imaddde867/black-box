@@ -1,6 +1,6 @@
 param([string]$Replay)
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot -Parent)
 $port = if ($Replay) {8766} else {8765}
 $url = "http://127.0.0.1:$port"
 function Get-AgoraState {
@@ -12,7 +12,7 @@ if ($current) {
     Start-Process $url
     return
 }
-$arguments = @("observer.py")
+$arguments = @("-m", "legacy.observer")
 if ($Replay) { $arguments += @("--replay", $Replay) }
 Write-Host "Opening $url. Keep this terminal open. Ctrl+C stops the observer."
 python @arguments --open
