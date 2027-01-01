@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import factorial
@@ -72,8 +73,6 @@ class Campaign(unittest.TestCase):
             factorial.validate_task(factorial.SECRET, "linear")
 
     def test_campaign_replay_if_available(self):
-        from pathlib import Path
-
         for path in Path("runs").glob("smoke4-*/report.md"):
             events = studio.load(path.parent)
             result = events[-1]["result"]
